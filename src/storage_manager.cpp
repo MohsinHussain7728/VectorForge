@@ -4,6 +4,7 @@
 #include <vector>
 #include <string>
 #include <iostream>
+#include <iomanip>
 
 StorageManager::StorageManager() : db(nullptr) {}
 
@@ -38,6 +39,7 @@ std::string StorageManager::serializeEmbedding(
     const std::vector<float>& embedding)
 {
     std::ostringstream oss;
+    oss << std::setprecision(9);   // 9 significant digits round-trips a float exactly
 
     for (size_t i = 0; i < embedding.size(); i++) {
         oss << embedding[i];
@@ -214,6 +216,145 @@ bool StorageManager::deleteVector(int id)
     if (sqlite3_step(stmt) != SQLITE_DONE)
     {
         std::cerr << "Failed to delete vector.\n";
+        sqlite3_finalize(stmt);
+        return false;
+    }
+
+    sqlite3_finalize(stmt);
+
+    return true;
+}
+
+
+bool StorageManager::saveDocument(const StoredDocument& document)
+{
+    const char* sql =
+        "INSERT OR REPLACE INTO documents "
+        "(id, filename, chunk_text, embedding) "
+        "VALUES (?, ?, ?, ?);";
+
+    sqlite3_stmt* stmt;
+
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    {
+        std::cerr << "Failed to prepare document INSERT statement.\n";
+        return false;
+    }
+
+    sqlite3_bind_int(stmt, 1, document.id);
+
+    sqlite3_bind_text(
+        stmt,
+        2,
+        document.title.c_str(),
+        -1,
+        SQLITE_TRANSIENT
+    );
+
+    sqlite3_bind_text(
+        stmt,
+        3,
+        document.text.c_str(),
+        -1,
+        SQLITE_TRANSIENT
+    );
+
+    std::string embedding = serializeEmbedding(document.emb);
+
+    sqlite3_bind_text(
+        stmt,
+        4,
+        embedding.c_str(),
+        -1,
+        SQLITE_TRANSIENT
+    );
+
+    if (sqlite3_step(stmt) != SQLITE_DONE)
+    {
+        std::cerr << "Failed to insert document.\n";
+        sqlite3_finalize(stmt);
+        return false;
+    }
+
+    sqlite3_finalize(stmt);
+
+    return true;
+}
+
+
+std::vector<StoredDocument> StorageManager::loadDocuments()
+{
+    std::vector<StoredDocument> documents;
+
+    const char* sql =
+        "SELECT id, filename, chunk_text, embedding "
+        "FROM documents;";
+
+    sqlite3_stmt* stmt;
+
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    {
+        std::cerr << "Failed to prepare document SELECT statement.\n";
+        return documents;
+    }
+
+    auto columnText = [stmt](int col) -> std::string
+    {
+        const unsigned char* t = sqlite3_column_text(stmt, col);
+        return t ? reinterpret_cast<const char*>(t) : "";
+    };
+
+    while (sqlite3_step(stmt) == SQLITE_ROW)
+    {
+        StoredDocument document;
+
+        document.id    = sqlite3_column_int(stmt, 0);
+        document.title = columnText(1);
+        document.text  = columnText(2);
+
+        try
+        {
+            document.emb = deserializeEmbedding(columnText(3));
+        }
+        catch (const std::exception&)
+        {
+            document.emb.clear();
+        }
+
+        if (document.emb.empty())
+        {
+            std::cerr << "[StorageManager] Skipping document " << document.id
+                      << ": missing or malformed embedding.\n";
+            continue;
+        }
+
+        documents.push_back(document);
+    }
+
+    sqlite3_finalize(stmt);
+
+    return documents;
+}
+
+
+bool StorageManager::deleteDocument(int id)
+{
+    const char* sql =
+        "DELETE FROM documents WHERE id = ?;";
+
+    sqlite3_stmt* stmt;
+
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    {
+        std::cerr << "Failed to prepare document DELETE statement.\n";
+        return false;
+    }
+
+    sqlite3_bind_int(stmt, 1, id);
+
+    if (sqlite3_step(stmt) != SQLITE_DONE)
+    {
+        std::cerr << "Failed to delete document.\n";
         sqlite3_finalize(stmt);
         return false;
     }
