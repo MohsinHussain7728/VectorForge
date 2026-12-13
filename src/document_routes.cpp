@@ -26,20 +26,37 @@ void registerDocumentRoutes(
         auto chunks = chunkText(text, 250, 30);
         std::vector<int> ids;
 
+        // Embed every chunk before storing any, so a failure mid-document
+        // does not leave a partially ingested document behind.
+        std::vector<std::vector<float>> embs;
         for (int i = 0; i < (int)chunks.size(); i++) {
-            auto emb = ollama.embed(chunks[i]);
+            std::string why;
+            auto emb = ollama.embed(chunks[i], &why);
             if (emb.empty()) {
+                res.status = 503;
                 res.set_content(
-                    "{\"error\":\"Ollama unavailable. "
-                    "Install from https://ollama.com then run: "
-                    "ollama pull nomic-embed-text && ollama pull llama3.2\"}",
+                    "{\"error\":" + jS("Embedding failed for chunk " + std::to_string(i + 1) + "/"
+                        + std::to_string(chunks.size()) + ": " + why
+                        + ". Nothing was stored. Check that Ollama is running and that "
+                          "'ollama pull nomic-embed-text' has been done.") + "}",
                     "application/json");
                 return;
             }
+            embs.push_back(std::move(emb));
+        }
+
+        for (int i = 0; i < (int)chunks.size(); i++) {
             std::string chunkTitle = (chunks.size() > 1)
                 ? title + " [" + std::to_string(i+1) + "/" + std::to_string(chunks.size()) + "]"
                 : title;
-            ids.push_back(docDB.insert(chunkTitle, chunks[i], emb));
+            int id = docDB.insert(chunkTitle, chunks[i], embs[i]);
+            if (id < 0) {
+                res.status = 500;
+                res.set_content("{\"error\":\"failed to persist document chunk\"}",
+                                "application/json");
+                return;
+            }
+            ids.push_back(id);
         }
 
         std::ostringstream ss;
@@ -89,9 +106,12 @@ void registerDocumentRoutes(
             res.set_content("{\"error\":\"need question\"}", "application/json"); return;
         }
 
-        auto qEmb = ollama.embed(question);
+        std::string why;
+        auto qEmb = ollama.embed(question, &why);
         if (qEmb.empty()) {
-            res.set_content("{\"error\":\"Ollama unavailable\"}", "application/json"); return;
+            res.status = 503;
+            res.set_content("{\"error\":" + jS("Embedding failed: " + why) + "}", "application/json");
+            return;
         }
 
         auto hits = docDB.search(qEmb, k);
@@ -119,9 +139,12 @@ void registerDocumentRoutes(
         }
 
         // Step 1: embed the question
-        auto qEmb = ollama.embed(question);
+        std::string why;
+        auto qEmb = ollama.embed(question, &why);
         if (qEmb.empty()) {
-            res.set_content("{\"error\":\"Ollama unavailable\"}", "application/json"); return;
+            res.status = 503;
+            res.set_content("{\"error\":" + jS("Embedding failed: " + why) + "}", "application/json");
+            return;
         }
 
         // Step 2: retrieve top-k relevant chunks
