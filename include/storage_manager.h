@@ -5,6 +5,16 @@
 #include "vector_item.h"
 #include <sqlite3.h>
 
+struct StoredDocument
+{
+    int id;
+    std::string title;
+    std::string text;
+    std::vector<float> emb;
+};
+
+
+
 class StorageManager {
 private:
     sqlite3* db;
@@ -24,4 +34,8 @@ public:
     bool saveVector(const VectorItem& item);
     std::vector<VectorItem> loadVectors();
     bool deleteVector(int id);
+
+    bool saveDocument(const StoredDocument& document);
+    std::vector<StoredDocument> loadDocuments();
+    bool deleteDocument(int id);
 };

@@ -109,11 +109,12 @@ int main() {
 
     //-------------------
 
-    DocumentDB docDB;
+    DocumentDB docDB(&storage);
     OllamaClient ollama;
 
     
     db.loadFromStorage(); //temporary change to load from storage instead of demo data.
+    docDB.loadFromStorage(); // Load documents from storage
 
     // Check Ollama at startup (non-fatal)
     bool ollamaUp = ollama.isAvailable();
