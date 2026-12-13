@@ -4,6 +4,9 @@
 #include <string>
 #include <vector>
 #include <cstddef>
+#include <iostream>
+#include <thread>
+#include <chrono>
 
 
 
@@ -53,15 +56,43 @@ bool OllamaClient::isAvailable() {
     return res && res->status == 200;
 }
 
-// Returns empty vector if Ollama is not running or model not found
-std::vector<float> OllamaClient::embed(const std::string& text) {
-    httplib::Client cli(host, port);
-    cli.set_connection_timeout(3, 0);
-    cli.set_read_timeout(30, 0);
+// Returns empty vector on failure; `error` (optional) receives the reason.
+std::vector<float> OllamaClient::embed(const std::string& text, std::string* error) {
+    const int maxAttempts = 3;
     std::string body = "{\"model\":\"" + embedModel + "\",\"prompt\":\"" + esc(text) + "\"}";
-    auto res = cli.Post("/api/embeddings", body, "application/json");
-    if (!res || res->status != 200) return {};
-    return parseEmbedding(res->body);
+    std::string reason;
+
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        httplib::Client cli(host, port);
+        cli.set_connection_timeout(3, 0);
+        cli.set_read_timeout(60, 0);   // first request after Ollama starts includes model load
+
+        auto res = cli.Post("/api/embeddings", body, "application/json");
+        bool retryable = true;
+
+        if (!res) {
+            reason = "cannot reach Ollama at " + host + ":" + std::to_string(port)
+                   + " (" + httplib::to_string(res.error()) + ")";
+        } else if (res->status != 200) {
+            reason = "Ollama returned HTTP " + std::to_string(res->status)
+                   + ": " + res->body.substr(0, 200);
+            retryable = res->status >= 500;   // 4xx (e.g. model not pulled) won't fix itself
+        } else {
+            auto emb = parseEmbedding(res->body);
+            if (!emb.empty()) return emb;
+            reason = "Ollama response had no embedding";
+            retryable = false;
+        }
+
+        std::cerr << "[Ollama] embed attempt " << attempt << "/" << maxAttempts
+                  << " failed: " << reason << std::endl;
+
+        if (!retryable || attempt == maxAttempts) break;
+        std::this_thread::sleep_for(std::chrono::seconds(attempt));   // 1s, 2s
+    }
+
+    if (error) *error = reason;
+    return {};
 }
 
 // Returns error string if Ollama is unavailable
