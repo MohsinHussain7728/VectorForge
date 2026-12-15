@@ -1,5 +1,7 @@
 #include "document_db.h"
 
+#include <iostream>
+
 DocumentDB::DocumentDB(StorageManager *storage)
     : hnsw(16, 200),
       storage(storage)
@@ -18,6 +20,18 @@ void DocumentDB::loadFromStorage()
 
     for (const auto &document : documents)
     {
+        if (dims == 0)
+            dims = static_cast<int>(document.emb.size());
+
+        // Mixed sizes (e.g. after switching embedding model) would make the
+        // distance functions read past the end of the shorter vector.
+        if (static_cast<int>(document.emb.size()) != dims)
+        {
+            std::cerr << "[DocumentDB] Skipping stored document " << document.id << ": "
+                      << document.emb.size() << " dims, expected " << dims << ".\n";
+            continue;
+        }
+
         DocItem item{
             document.id,
             document.title,
@@ -28,9 +42,6 @@ void DocumentDB::loadFromStorage()
             ""};
 
         store[item.id] = item;
-
-        if (dims == 0)
-            dims = static_cast<int>(item.emb.size());
 
         VectorItem vi{
             item.id,
@@ -52,6 +63,11 @@ int DocumentDB::insert(const std::string &title,
 {
     std::lock_guard<std::mutex> lk(mu);
 
+    // All chunks must share one embedding size. An empty store accepts any
+    // size, so the embedding model can change once old documents are deleted.
+    if (emb.empty() || (!store.empty() && static_cast<int>(emb.size()) != dims))
+        return -1;
+
     const int id = nextId;
 
     // Persist first: if SQLite fails, nothing in memory has changed.
@@ -66,8 +82,7 @@ int DocumentDB::insert(const std::string &title,
 
     nextId++;
 
-    if (dims == 0)
-        dims = static_cast<int>(emb.size());
+    dims = static_cast<int>(emb.size());
 
     store[id] = DocItem{id, title, text, emb, "", "", ""};
 
@@ -86,7 +101,7 @@ std::vector<std::pair<float, DocItem>> DocumentDB::search(
 {
     std::lock_guard<std::mutex> lk(mu);
 
-    if (store.empty())
+    if (store.empty() || static_cast<int>(q.size()) != dims)
         return {};
 
     auto raw = (store.size() < 10)
@@ -146,5 +161,7 @@ size_t DocumentDB::size()
 
 int DocumentDB::getDims()
 {
+    std::lock_guard<std::mutex> lk(mu);
+
     return dims;
 }

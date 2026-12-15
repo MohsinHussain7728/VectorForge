@@ -1,5 +1,7 @@
 #include "vector_db.h"
 
+#include <iostream>
+
 VectorDB::VectorDB(int d, StorageManager* storage)
     : kdt(d),
       hnsw(16,200),
@@ -20,6 +22,15 @@ void VectorDB::loadFromStorage()
 
     for (const auto& v : vectors)
     {
+        // A wrong-sized vector would make the KD-tree and the distance
+        // functions read past the end of the array.
+        if ((int)v.emb.size() != dims)
+        {
+            std::cerr << "[VectorDB] Skipping stored vector " << v.id << ": "
+                      << v.emb.size() << " dims, expected " << dims << ".\n";
+            continue;
+        }
+
         store[v.id] = v;
 
         bf.insert(v);
@@ -39,16 +50,22 @@ int VectorDB::insert(const std::string &meta, const std::string &cat,
                      const std::vector<float> &emb, DistFn dist)
 {
     std::lock_guard<std::mutex> lk(mu);
-    VectorItem v{nextId++, meta, cat, emb};
+
+    if ((int)emb.size() != dims)
+        return -1;
+
+    VectorItem v{nextId, meta, cat, emb};
+
+    // Persist first: if SQLite fails, nothing in memory has changed.
+    if (storage && !storage->saveVector(v))
+        return -1;
+
+    nextId++;
     store[v.id] = v;
     bf.insert(v);
     kdt.insert(v);
     hnsw.insert(v, dist);
 
-    if(storage)
-    {
-        storage->saveVector(v);
-    }
     return v.id;
 }
 
@@ -57,6 +74,11 @@ bool VectorDB::remove(int id)
     std::lock_guard<std::mutex> lk(mu);
 
     if (!store.count(id))
+        return false;
+
+    // Delete from SQLite first: if that fails, keep the vector in memory too,
+    // so memory and disk still agree.
+    if (storage && !storage->deleteVector(id))
         return false;
 
     store.erase(id);
@@ -69,12 +91,6 @@ bool VectorDB::remove(int id)
 
     kdt.rebuild(rem);
 
-    if (storage)
-    {
-        if (!storage->deleteVector(id))
-            return false;
-    }
-
     return true;
 }
 
@@ -86,12 +102,16 @@ VectorDB::SearchOut VectorDB::search(const std::vector<float> &q, int k,
     auto t0 = std::chrono::high_resolution_clock::now();
 
     std::vector<std::pair<float, int>> raw;
-    if (algo == "bruteforce")
-        raw = bf.knn(q, k, dfn);
-    else if (algo == "kdtree")
-        raw = kdt.knn(q, k, dfn);
-    else
-        raw = hnsw.knn(q, k, 50, dfn);
+    // A wrong-sized query gets no results: the distance functions assume equal sizes.
+    if ((int)q.size() == dims)
+    {
+        if (algo == "bruteforce")
+            raw = bf.knn(q, k, dfn);
+        else if (algo == "kdtree")
+            raw = kdt.knn(q, k, dfn);
+        else
+            raw = hnsw.knn(q, k, 50, dfn);
+    }
 
     long long us = std::chrono::duration_cast<std::chrono::microseconds>(
                        std::chrono::high_resolution_clock::now() - t0)
@@ -110,6 +130,8 @@ VectorDB::SearchOut VectorDB::search(const std::vector<float> &q, int k,
 VectorDB::BenchOut VectorDB::benchmark(const std::vector<float> &q, int k, const std::string &metric)
 {
     std::lock_guard<std::mutex> lk(mu);
+    if ((int)q.size() != dims)
+        return {0, 0, 0, (int)store.size()};
     auto dfn = getDistFn(metric);
     auto time = [&](auto fn) -> long long
     {

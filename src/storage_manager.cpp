@@ -6,6 +6,14 @@
 #include <iostream>
 #include <iomanip>
 
+// sqlite3_column_text returns NULL for SQL NULL; building a std::string from
+// NULL is undefined behaviour, so map it to "".
+static std::string columnText(sqlite3_stmt* stmt, int col)
+{
+    const unsigned char* t = sqlite3_column_text(stmt, col);
+    return t ? reinterpret_cast<const char*>(t) : "";
+}
+
 StorageManager::StorageManager() : db(nullptr) {}
 
 StorageManager::~StorageManager() {
@@ -73,7 +81,7 @@ bool StorageManager::saveVector(const VectorItem& item)
 
     sqlite3_stmt* stmt;
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         std::cerr << "Failed to prepare INSERT statement.\n";
         return false;
@@ -129,7 +137,7 @@ std::vector<VectorItem> StorageManager::loadVectors()
 
     sqlite3_stmt* stmt;
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         std::cerr << "Failed to prepare SELECT statement.\n";
         return vectors;
@@ -139,18 +147,25 @@ std::vector<VectorItem> StorageManager::loadVectors()
     {
         VectorItem item;
 
-        item.id = sqlite3_column_int(stmt, 0);
+        item.id       = sqlite3_column_int(stmt, 0);
+        item.metadata = columnText(stmt, 1);
+        item.category = columnText(stmt, 2);
 
-        item.metadata =
-            reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        try
+        {
+            item.emb = deserializeEmbedding(columnText(stmt, 3));
+        }
+        catch (const std::exception&)
+        {
+            item.emb.clear();
+        }
 
-        item.category =
-            reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
-
-        std::string embedding =
-            reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-
-        item.emb = deserializeEmbedding(embedding);
+        if (item.emb.empty())
+        {
+            std::cerr << "[StorageManager] Skipping vector " << item.id
+                      << ": missing or malformed embedding.\n";
+            continue;
+        }
 
         vectors.push_back(item);
     }
@@ -162,6 +177,11 @@ std::vector<VectorItem> StorageManager::loadVectors()
 
 
 bool StorageManager::initializeSchema() {
+    if (!db) {
+        std::cerr << "[StorageManager] initializeSchema called before open().\n";
+        return false;
+    }
+
     const char* createVectorsTable = R"(
         CREATE TABLE IF NOT EXISTS vectors(
             id INTEGER PRIMARY KEY,
@@ -205,7 +225,7 @@ bool StorageManager::deleteVector(int id)
 
     sqlite3_stmt* stmt;
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         std::cerr << "Failed to prepare DELETE statement.\n";
         return false;
@@ -235,7 +255,7 @@ bool StorageManager::saveDocument(const StoredDocument& document)
 
     sqlite3_stmt* stmt;
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         std::cerr << "Failed to prepare document INSERT statement.\n";
         return false;
@@ -292,29 +312,23 @@ std::vector<StoredDocument> StorageManager::loadDocuments()
 
     sqlite3_stmt* stmt;
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         std::cerr << "Failed to prepare document SELECT statement.\n";
         return documents;
     }
-
-    auto columnText = [stmt](int col) -> std::string
-    {
-        const unsigned char* t = sqlite3_column_text(stmt, col);
-        return t ? reinterpret_cast<const char*>(t) : "";
-    };
 
     while (sqlite3_step(stmt) == SQLITE_ROW)
     {
         StoredDocument document;
 
         document.id    = sqlite3_column_int(stmt, 0);
-        document.title = columnText(1);
-        document.text  = columnText(2);
+        document.title = columnText(stmt, 1);
+        document.text  = columnText(stmt, 2);
 
         try
         {
-            document.emb = deserializeEmbedding(columnText(3));
+            document.emb = deserializeEmbedding(columnText(stmt, 3));
         }
         catch (const std::exception&)
         {
@@ -344,7 +358,7 @@ bool StorageManager::deleteDocument(int id)
 
     sqlite3_stmt* stmt;
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+    if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
         std::cerr << "Failed to prepare document DELETE statement.\n";
         return false;

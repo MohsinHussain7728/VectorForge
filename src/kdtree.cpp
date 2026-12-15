@@ -51,6 +51,8 @@ void KDTree::insert(const VectorItem &v) { root = ins(root, v, 0); }
 std::vector<std::pair<float, int>> KDTree::knn(
     const std::vector<float> &q, int k, DistFn dist)
 {
+    if (k <= 0)   // the recursive search calls heap.top(), which needs k >= 1
+        return {};
     std::priority_queue<std::pair<float, int>> heap;
     knn(root, q, k, 0, dist, heap);
     std::vector<std::pair<float, int>> r;
