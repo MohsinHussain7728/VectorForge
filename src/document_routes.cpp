@@ -7,6 +7,22 @@
 #include <iomanip>
 #include <algorithm>
 
+// If stored documents use a different embedding size than `embDims` (the
+// embedding model was changed), answer 409 and return true.
+static bool rejectDimMismatch(DocumentDB &docDB, size_t embDims, httplib::Response &res)
+{
+    int stored = docDB.getDims();
+    if (docDB.size() == 0 || stored == (int)embDims)
+        return false;
+    res.status = 409;
+    res.set_content(
+        "{\"error\":" + jS("Embedding model returned " + std::to_string(embDims)
+            + " dims but stored documents use " + std::to_string(stored)
+            + ". Switch back to the original embedding model, or delete the existing documents first.") + "}",
+        "application/json");
+    return true;
+}
+
 void registerDocumentRoutes(
     httplib::Server &svr,
     DocumentDB &docDB,
@@ -44,6 +60,9 @@ void registerDocumentRoutes(
             }
             embs.push_back(std::move(emb));
         }
+
+        if (rejectDimMismatch(docDB, embs[0].size(), res))
+            return;
 
         for (int i = 0; i < (int)chunks.size(); i++) {
             std::string chunkTitle = (chunks.size() > 1)
@@ -114,6 +133,9 @@ void registerDocumentRoutes(
             return;
         }
 
+        if (rejectDimMismatch(docDB, qEmb.size(), res))
+            return;
+
         auto hits = docDB.search(qEmb, k);
 
         std::ostringstream ss;
@@ -148,6 +170,9 @@ void registerDocumentRoutes(
         }
 
         // Step 2: retrieve top-k relevant chunks
+        if (rejectDimMismatch(docDB, qEmb.size(), res))
+            return;
+
         auto hits = docDB.search(qEmb, k);
 
         // Step 3: build prompt

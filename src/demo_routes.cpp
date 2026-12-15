@@ -45,14 +45,16 @@ void registerDemoRoutes(
              {
         cors(res);
         std::string meta, cat; std::vector<float> emb;
-        // if (!parseBody(req.body, meta, cat, emb) || (int)emb.size() != dims) {
-        //     res.set_content("{\"error\":\"invalid body\"}", "application/json"); return;
-        // }
         if (!parseBody(req.body, meta, cat, emb) || (int)emb.size() != dims) {
             res.set_content("{\"error\":\"invalid body\"}", "application/json");
             return;
         }
         int id = db.insert(meta, cat, emb, getDistFn("cosine"));
+        if (id < 0) {
+            res.status = 500;
+            res.set_content("{\"error\":\"failed to persist vector\"}", "application/json");
+            return;
+        }
         res.set_content("{\"id\":" + std::to_string(id) + "}", "application/json"); });
 
     svr.Delete(R"(/delete/(\d+))", [&](const httplib::Request &req, httplib::Response &res)
