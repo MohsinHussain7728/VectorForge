@@ -9,6 +9,7 @@
 #include "bruteforce.h"
 #include "vector_item.h"
 #include "distance_utils.h"
+#include "storage_manager.h"
 
 struct VectorItem;
 
@@ -46,12 +47,12 @@ class DocumentDB {
     BruteForce bf;       // brute force fallback for small sets
 
     std::mutex mu;
-
+    StorageManager* storage;
     int nextId = 1;
     int dims   = 0;      // determined from first inserted embedding
 
 public:
-    DocumentDB();
+    explicit DocumentDB(StorageManager* storage = nullptr);
 
     // Insert one chunk with its pre-computed embedding
     int insert(
@@ -74,4 +75,6 @@ public:
     size_t size();
 
     int getDims();
+
+    void loadFromStorage();
 };
