@@ -587,6 +587,7 @@ VectorForge/
 │   ├── httplib.h
 │   ├── json_utils.h
 │   ├── kdtree.h
+│   ├── logger.h
 │   ├── ollama_client.h
 │   ├── server_routes.h
 │   ├── storage_manager.h
@@ -604,6 +605,7 @@ VectorForge/
 │   ├── hnsw.cpp
 │   ├── json_utils.cpp
 │   ├── kdtree.cpp
+│   ├── logger.cpp
 │   ├── ollama_client.cpp
 │   ├── server_routes.cpp
 │   ├── storage_manager.cpp
@@ -615,7 +617,18 @@ VectorForge/
 ├── uploads/
 │   └── .gitkeep
 │
+├── tests/
+│   ├── run_tests.ps1
+│   ├── test_framework.h
+│   ├── test_main.cpp
+│   ├── test_core.cpp
+│   ├── test_storage.cpp
+│   └── test_api.cpp
+│
 └── third_party/
+    ├── nlohmann/
+    │   ├── json.hpp
+    │   └── LICENSE.MIT
     └── sqlite/
         ├── sqlite3.c
         ├── sqlite3.h
@@ -654,7 +667,7 @@ Compile the complete C++ project:
 ```powershell
 g++ -std=c++17 -O2 `
 main.cpp src/*.cpp sqlite3.o `
--Iinclude -Ithird_party/sqlite `
+-Iinclude -Ithird_party -Ithird_party/sqlite `
 -o db.exe -lws2_32
 ```
 
@@ -689,6 +702,12 @@ Links the SQLite implementation.
 ```
 
 Adds the project header directory.
+
+```text
+-Ithird_party
+```
+
+Adds the vendored third-party headers (nlohmann/json, used for all JSON parsing and output).
 
 ```text
 -Ithird_party/sqlite
@@ -749,14 +768,13 @@ Run:
 You should see something similar to:
 
 ```text
-=== VectorDB Engine ===
-http://localhost:8080
-20+ vectors | 16 dims | HNSW+KD-Tree+BruteForce
-Ollama: ONLINE
-  embed model: nomic-embed-text  gen model: llama3.2
+2026-12-17T10:15:03.101Z INFO  [Storage] database opened: data/vectorforge.db
+2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
+2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 11 document chunks | HNSW + KD-Tree + BruteForce
+2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
 ```
 
-The exact vector count depends on the contents of your SQLite database.
+The exact counts depend on the contents of your SQLite database. Every request is then logged on its own line (see [Logging](#logging)).
 
 ---
 
@@ -1113,6 +1131,79 @@ http://localhost:8080
 
 ---
 
+## Responses and Errors
+
+Every endpoint returns JSON (`Content-Type: application/json`).
+
+**Success** returns HTTP `200` with a JSON object. The two list endpoints, `/items` and `/doc/list`, return a JSON array.
+
+**Errors** always have the same shape, with the matching HTTP status:
+
+```json
+{"error": "need 16D vector, got 3D", "code": "invalid_argument"}
+```
+
+`error` is a human-readable message; `code` is stable and meant for programs.
+
+| HTTP | `code` | When |
+|---|---|---|
+| `400` | `invalid_json` | Body is not valid JSON, or not a JSON object |
+| `400` | `invalid_argument` | Missing field, wrong type (e.g. `"k":"3"`), value out of range, wrong vector size |
+| `404` | `not_found` | Id does not exist, or unknown route |
+| `409` | `dimension_mismatch` | Embedding size differs from the stored documents (embedding model was changed) |
+| `500` | `storage_error` | SQLite failed; memory and disk are left unchanged |
+| `500` | `internal_error` | Unexpected server error (also logged) |
+| `503` | `ollama_unavailable` | Ollama is unreachable or failed to embed/generate |
+
+### Input Rules
+
+| Parameter | Rule |
+|---|---|
+| `v` (query vector) | Exactly 16 comma-separated finite numbers |
+| `embedding` | JSON array of exactly 16 finite numbers |
+| `metadata` | Non-empty string; `category` is an optional string |
+| `k` (vector search) | Integer from 1 to 1000 (default 5) |
+| `k` (documents) | Integer from 1 to 50 (default 3) |
+| `metric` | `cosine` (default), `euclidean` or `manhattan` |
+| `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
+| `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
+
+---
+
+# Logging
+
+VectorForge writes one line per event to stderr:
+
+```text
+2026-12-17T10:16:41.512Z INFO  [HTTP] GET /search -> 200 (1 ms)
+2026-12-17T10:16:44.020Z WARN  [HTTP] DELETE /delete/99 -> 404 (0 ms)
+2026-12-17T10:16:50.733Z WARN  [Ollama] embed attempt 1/3 failed: cannot reach Ollama at 127.0.0.1:11434 (Could not establish connection)
+```
+
+Format: UTC timestamp, level, `[component]`, message. Requests answered with `4xx` are logged as `WARN`, `5xx` as `ERROR`.
+
+Set the level with the `VF_LOG_LEVEL` environment variable: `debug`, `info` (default), `warn`, `error` or `off`.
+
+```powershell
+$env:VF_LOG_LEVEL = "warn"
+.\db.exe
+```
+
+---
+
+# Running the Tests
+
+The automated test suite covers the indexes, storage and restore, SQLite and Ollama failures, input validation and the API contract. It uses a temporary database and a mock Ollama, so it needs neither Ollama nor `data/vectorforge.db`.
+
+```powershell
+.\tests\run_tests.ps1             # build and run everything
+.\tests\run_tests.ps1 storage     # only tests whose name contains "storage"
+```
+
+Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet fixed.
+
+---
+
 # Example API Requests
 
 ## Search via curl
@@ -1182,6 +1273,7 @@ VectorForge/
 │   ├── httplib.h
 │   ├── json_utils.h
 │   ├── kdtree.h
+│   ├── logger.h
 │   ├── ollama_client.h
 │   ├── server_routes.h
 │   ├── storage_manager.h
@@ -1199,6 +1291,7 @@ VectorForge/
 │   ├── hnsw.cpp
 │   ├── json_utils.cpp
 │   ├── kdtree.cpp
+│   ├── logger.cpp
 │   ├── ollama_client.cpp
 │   ├── server_routes.cpp
 │   ├── storage_manager.cpp
@@ -1210,7 +1303,18 @@ VectorForge/
 ├── uploads/
 │   └── .gitkeep
 │
+├── tests/
+│   ├── run_tests.ps1
+│   ├── test_framework.h
+│   ├── test_main.cpp
+│   ├── test_core.cpp
+│   ├── test_storage.cpp
+│   └── test_api.cpp
+│
 └── third_party/
+    ├── nlohmann/
+    │   ├── json.hpp
+    │   └── LICENSE.MIT
     └── sqlite/
         ├── sqlite3.c
         ├── sqlite3.h
@@ -1234,6 +1338,8 @@ VectorForge/
 | **Document Routes** | Document ingestion, search, deletion, and RAG |
 | **Server Routes** | Vector search, insert, delete, benchmark, statistics, and HNSW APIs |
 | **Chunker** | Splits documents into overlapping text chunks |
+| **JSON utils** | Request parsing/validation and the JSON response contract (nlohmann/json) |
+| **Logger** | Timestamped, levelled, thread-safe logging and the HTTP access log |
 | **Web UI** | Search, visualization, benchmarking, documents, and RAG interface |
 
 ---
@@ -1310,6 +1416,7 @@ d(x,y) = Σ|xᵢ-yᵢ|
 | `g++: command not found` | Add `C:\msys64\ucrt64\bin` to Windows PATH |
 | `gcc: command not found` | Add the MSYS2 UCRT64 bin directory to PATH |
 | SQLite linker errors | Recompile `sqlite3.o` |
+| `nlohmann/json.hpp: No such file or directory` | Add `-Ithird_party` to the compile command |
 | `undefined reference to WSA...` | Make sure `-lws2_32` is included |
 | `Ollama: OFFLINE` | Start Ollama with `ollama serve` |
 | Embedding takes a long time | Ollama may be downloading/loading the model |
@@ -1377,7 +1484,7 @@ Recompile:
 
 ```powershell
 g++ -std=c++17 -O2 main.cpp src/*.cpp sqlite3.o `
--Iinclude -Ithird_party/sqlite `
+-Iinclude -Ithird_party -Ithird_party/sqlite `
 -o db.exe -lws2_32
 ```
 

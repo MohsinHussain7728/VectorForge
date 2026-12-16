@@ -8,8 +8,12 @@
 #include "hnsw.h"
 #include "json_utils.h"
 #include "kdtree.h"
+#include "logger.h"
 
 #include <cmath>
+#include <functional>
+#include <iostream>
+#include <regex>
 #include <random>
 #include <set>
 
@@ -69,46 +73,164 @@ TEST(chunker_exact_boundary_is_one_chunk) {
     CHECK_EQ(chunkText(words(251), 250, 30).size(), 2u);
 }
 
-// ── JSON helpers ────────────────────────────────────────────────────
+// ── JSON helpers (nlohmann-based) ───────────────────────────────────
 
-TEST(json_jS_escapes_quotes_backslashes_and_whitespace) {
-    CHECK_EQ(jS("a\"b\\c\nd\te"), std::string("\"a\\\"b\\\\c\\nd\\te\""));
+static Json parsed(const std::string& text) { return Json::parse(text); }
+
+TEST(json_getString_checks_type) {
+    std::string v;
+    auto j = parsed(R"({"s":"caf\u00e9 \ud83d\ude00","n":3,"z":null})");
+    CHECK(getString(j, "s", v) == FieldStatus::Ok);
+    CHECK_EQ(v, std::string("caf\xC3\xA9 \xF0\x9F\x98\x80"));      // \u escapes + surrogate pair decoded
+    CHECK(getString(j, "n", v) == FieldStatus::Invalid);
+    CHECK(getString(j, "z", v) == FieldStatus::Missing);
+    CHECK(getString(j, "absent", v) == FieldStatus::Missing);
 }
 
-TEST(json_extractStr_reads_value_and_basic_escapes) {
-    std::string b = R"({"title" : "Hi \"there\"\nline2", "x":"y"})";
-    CHECK_EQ(extractStr(b, "title"), std::string("Hi \"there\"\nline2"));
-    CHECK_EQ(extractStr(b, "x"), std::string("y"));
-    CHECK_EQ(extractStr(b, "missing"), std::string(""));
+TEST(json_field_names_inside_strings_are_not_confused) {
+    // The old text-search parser found "title" inside the text value first.
+    std::string v;
+    auto j = parsed(R"({"text":"the \"title\": is here","title":"Real"})");
+    CHECK(getString(j, "title", v) == FieldStatus::Ok);
+    CHECK_EQ(v, std::string("Real"));
 }
 
-TEST(json_extractInt_reads_value_or_default) {
-    CHECK_EQ(extractInt(R"({"k": 7})", "k", 3), 7);
-    CHECK_EQ(extractInt(R"({"q":"a"})", "k", 3), 3);
-    CHECK_EQ(extractInt(R"({"k":"abc"})", "k", 3), 3);
+TEST(json_getInt_accepts_only_integers_in_range) {
+    int v = 0;
+    CHECK(getInt(parsed(R"({"k":7})"), "k", v) == FieldStatus::Ok && v == 7);
+    CHECK(getInt(parsed(R"({"k":-3})"), "k", v) == FieldStatus::Ok && v == -3);
+    CHECK(getInt(parsed(R"({})"), "k", v) == FieldStatus::Missing);
+    for (const char* bad : {R"({"k":"3"})", R"({"k":3.5})", R"({"k":true})", R"({"k":1e2})",
+                            R"({"k":99999999999})", R"({"k":18446744073709551615})", R"({"k":[1]})"})
+        if (getInt(parsed(bad), "k", v) != FieldStatus::Invalid)
+            throw vt::Failure{std::string("expected Invalid for ") + bad};
 }
 
-TEST(json_parseVec_skips_garbage) {
-    auto v = parseVec("1.5, x, -2,3e1");
-    CHECK_EQ(v.size(), 3u);
-    CHECK(approx(v[0], 1.5f) && approx(v[1], -2.0f) && approx(v[2], 30.0f));
+TEST(json_getFloatArray_requires_finite_numbers) {
+    std::vector<float> v;
+    CHECK(getFloatArray(parsed(R"({"e":[1, -2.5, 3e2]})"), "e", v) == FieldStatus::Ok);
+    CHECK(v.size() == 3 && approx(v[2], 300.0f));
+    CHECK(getFloatArray(parsed(R"({"e":[]})"), "e", v) == FieldStatus::Ok && v.empty());
+    CHECK(getFloatArray(parsed(R"({})"), "e", v) == FieldStatus::Missing);
+    for (const char* bad : {R"({"e":"1,2"})", R"({"e":[1,"x"]})", R"({"e":[1,null]})",
+                            R"({"e":[true]})", R"({"e":[1e300]})"})   // 1e300 overflows float
+        if (getFloatArray(parsed(bad), "e", v) != FieldStatus::Invalid)
+            throw vt::Failure{std::string("expected Invalid for ") + bad};
 }
 
-TEST(json_parseBody_valid_and_invalid) {
-    std::string meta, cat;
-    std::vector<float> emb;
-    CHECK(parseBody(R"({"metadata":"m","category":"c","embedding":[1,2,3]})", meta, cat, emb));
-    CHECK_EQ(meta, std::string("m"));
-    CHECK_EQ(cat, std::string("c"));
-    CHECK_EQ(emb.size(), 3u);
-    CHECK(!parseBody(R"({"metadata":"m"})", meta, cat, emb));            // no embedding
-    CHECK(!parseBody(R"({"embedding":[1,2]})", meta, cat, emb));         // no metadata
+TEST(json_dumpJson_escapes_keeps_order_and_survives_bad_utf8) {
+    CHECK_EQ(dumpJson(Json{{"b", 1}, {"a", 2}}), std::string(R"({"b":1,"a":2})"));      // insertion order
+    CHECK_EQ(dumpJson(Json{{"t", std::string("a\x01" "b\"c\n")}}), std::string(R"({"t":"a\u0001b\"c\n"})"));
+    CHECK_EQ(dumpJson(Json{{"t", "caf\xC3\xA9"}}), std::string("{\"t\":\"caf\xC3\xA9\"}"));  // UTF-8 kept
+    CHECK_EQ(dumpJson(Json{{"t", "bad\xFF"}}), std::string("{\"t\":\"bad\xEF\xBF\xBD\"}"));  // invalid -> U+FFFD
 }
 
-KNOWN_BUG(json_extractStr_decodes_unicode_escapes,
-          "\\uXXXX escapes are not decoded (Ollama sends \\u003c etc.)") {
-    // Not a raw string: GCC would turn é into a real UTF-8 char at compile time.
-    CHECK_EQ(extractStr("{\"t\":\"caf\\u00e9 \\u003cb\\u003e\"}", "t"), std::string("caf\xC3\xA9 <b>"));
+TEST(json_roundTo_gives_compact_numbers) {
+    CHECK_EQ(dumpJson(Json{roundTo(0.1f, 4)}), std::string("[0.1]"));
+    CHECK_EQ(dumpJson(roundedArray({0.123456f, -2.0f}, 4)), std::string("[0.1235,-2.0]"));
+    CHECK_EQ(dumpJson(Json{roundTo(-0.0000001f, 6)}), std::string("[0.0]"));   // no "-0.0"
+}
+
+TEST(json_utf8Truncate_keeps_whole_characters) {
+    std::string s = "caf\xC3\xA9!";   // é is 2 bytes at index 3-4
+    CHECK_EQ(utf8Truncate(s, 4), std::string("caf"));
+    CHECK_EQ(utf8Truncate(s, 5), std::string("caf\xC3\xA9"));
+    CHECK_EQ(utf8Truncate(s, 99), s);
+    CHECK_EQ(utf8Truncate("abc", 2), std::string("ab"));
+}
+
+TEST(json_parseJsonBody_and_sendError_follow_the_contract) {
+    httplib::Request req;
+    httplib::Response res;
+    Json body;
+    req.body = "{not json";
+    CHECK(!parseJsonBody(req, res, body));
+    CHECK_EQ(res.status, 400);
+    auto e = Json::parse(res.body);
+    CHECK_EQ(e["code"].get<std::string>(), std::string("invalid_json"));
+    CHECK(e["error"].get<std::string>().find("not valid JSON") != std::string::npos);
+    CHECK_EQ(e.size(), 2u);   // exactly {"error","code"}
+
+    req.body = "[1,2]";
+    CHECK(!parseJsonBody(req, res, body));
+    CHECK(Json::parse(res.body)["error"].get<std::string>().find("JSON object") != std::string::npos);
+
+    req.body = "{\"a\":1}";
+    CHECK(parseJsonBody(req, res, body));
+    CHECK_EQ(body["a"].get<int>(), 1);
+}
+
+TEST(json_parseIntStrict) {
+    int v = -1;
+    CHECK(parseIntStrict("42", v) && v == 42);
+    CHECK(parseIntStrict("-7", v) && v == -7);
+    for (const char* bad : {"", "+1", " 1", "1 ", "1.5", "1e3", "abc", "99999999999"})
+        CHECK(!parseIntStrict(bad, v));
+}
+
+TEST(json_parseVecStrict) {
+    std::vector<float> v;
+    CHECK(parseVecStrict("1, -2.5,3e2", v) && v.size() == 3 && approx(v[2], 300.0f));
+    for (const char* bad : {"", "1,,2", "1,x", "1,2,", "nan,1", "inf", "1e999", "1 2"})
+        CHECK(!parseVecStrict(bad, v));
+}
+
+// ── logger ──────────────────────────────────────────────────────────
+
+// Captures what the logger writes while `fn` runs.
+static std::string captureLog(const std::function<void()>& fn) {
+    std::ostringstream buf;
+    logger::setSink(&buf);
+    fn();
+    logger::setSink(nullptr);
+    return buf.str();
+}
+
+static void setEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value);   // "" removes the variable
+#else
+    if (*value) setenv(name, value, 1); else unsetenv(name);
+#endif
+}
+
+TEST(logger_line_format) {
+    auto out = captureLog([] { LOG_INFO("Comp", "hello " << 42); });
+    std::regex line(R"(^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z INFO  \[Comp\] hello 42\n$)");
+    if (!std::regex_match(out, line)) throw vt::Failure{"unexpected log line: " + out};
+}
+
+TEST(logger_level_filtering) {
+    LogLevel before = logger::level();
+    logger::setLevel(LogLevel::Warn);
+    auto out = captureLog([] {
+        LOG_DEBUG("C", "d");
+        LOG_INFO("C", "i");
+        LOG_WARN("C", "w");
+        LOG_ERROR("C", "e");
+    });
+    logger::setLevel(before);
+    CHECK(out.find("] i") == std::string::npos && out.find("] d") == std::string::npos);
+    CHECK(out.find("WARN  [C] w") != std::string::npos);
+    CHECK(out.find("ERROR [C] e") != std::string::npos);
+}
+
+TEST(logger_level_from_name_and_env) {
+    LogLevel l;
+    CHECK(logger::parseLevel("DEBUG", l) && l == LogLevel::Debug);
+    CHECK(logger::parseLevel("warning", l) && l == LogLevel::Warn);
+    CHECK(logger::parseLevel("off", l) && l == LogLevel::Off);
+    CHECK(!logger::parseLevel("loud", l));
+
+    LogLevel before = logger::level();
+    setEnv("VF_LOG_LEVEL", "error");
+    CHECK(logger::configureFromEnv());
+    CHECK(logger::level() == LogLevel::Error);
+    setEnv("VF_LOG_LEVEL", "loud");
+    CHECK(!logger::configureFromEnv());
+    CHECK(logger::level() == LogLevel::Error);   // unchanged by an invalid value
+    setEnv("VF_LOG_LEVEL", "");
+    logger::setLevel(before);
 }
 
 // ── search indexes ──────────────────────────────────────────────────

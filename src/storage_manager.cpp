@@ -3,7 +3,7 @@
 #include <sstream>
 #include <vector>
 #include <string>
-#include <iostream>
+#include "logger.h"
 #include <iomanip>
 
 // sqlite3_column_text returns NULL for SQL NULL; building a std::string from
@@ -14,6 +14,12 @@ static std::string columnText(sqlite3_stmt* stmt, int col)
     return t ? reinterpret_cast<const char*>(t) : "";
 }
 
+// SQLite's message for the last failure on this connection.
+static std::string sqliteError(sqlite3* db)
+{
+    return db ? sqlite3_errmsg(db) : "database is not open";
+}
+
 StorageManager::StorageManager() : db(nullptr) {}
 
 StorageManager::~StorageManager() {
@@ -22,15 +28,14 @@ StorageManager::~StorageManager() {
 
 bool StorageManager::open(const std::string& dbPath) {
     if (sqlite3_open(dbPath.c_str(), &db) != SQLITE_OK) {
-        std::cerr << "Failed to open database: "
-                  << sqlite3_errmsg(db) << std::endl;
+        LOG_ERROR("Storage", "failed to open database " << dbPath << ": " << sqliteError(db));
 
         sqlite3_close(db);
         db = nullptr;
         return false;
     }
 
-    std::cout << "[StorageManager] Database opened successfully.\n";
+    LOG_INFO("Storage", "database opened: " << dbPath);
     return true;
 }
 
@@ -39,7 +44,7 @@ void StorageManager::close() {
         sqlite3_close(db);
         db = nullptr;
 
-        std::cout << "[StorageManager] Database closed.\n";
+        LOG_INFO("Storage", "database closed");
     }
 }
 
@@ -83,7 +88,7 @@ bool StorageManager::saveVector(const VectorItem& item)
 
     if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
-        std::cerr << "Failed to prepare INSERT statement.\n";
+        LOG_ERROR("Storage", "failed to prepare INSERT statement: " << sqliteError(db));
         return false;
     }
 
@@ -117,7 +122,7 @@ bool StorageManager::saveVector(const VectorItem& item)
 
     if (sqlite3_step(stmt) != SQLITE_DONE)
     {
-        std::cerr << "Failed to insert vector.\n";
+        LOG_ERROR("Storage", "failed to insert vector: " << sqliteError(db));
         sqlite3_finalize(stmt);
         return false;
     }
@@ -139,7 +144,7 @@ std::vector<VectorItem> StorageManager::loadVectors()
 
     if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
-        std::cerr << "Failed to prepare SELECT statement.\n";
+        LOG_ERROR("Storage", "failed to prepare SELECT statement: " << sqliteError(db));
         return vectors;
     }
 
@@ -162,8 +167,7 @@ std::vector<VectorItem> StorageManager::loadVectors()
 
         if (item.emb.empty())
         {
-            std::cerr << "[StorageManager] Skipping vector " << item.id
-                      << ": missing or malformed embedding.\n";
+            LOG_WARN("Storage", "skipping vector " << item.id << ": missing or malformed embedding");
             continue;
         }
 
@@ -178,7 +182,7 @@ std::vector<VectorItem> StorageManager::loadVectors()
 
 bool StorageManager::initializeSchema() {
     if (!db) {
-        std::cerr << "[StorageManager] initializeSchema called before open().\n";
+        LOG_ERROR("Storage", "initializeSchema called before open()");
         return false;
     }
 
@@ -203,18 +207,18 @@ bool StorageManager::initializeSchema() {
     char* errMsg = nullptr;
 
     if (sqlite3_exec(db, createVectorsTable, nullptr, nullptr, &errMsg) != SQLITE_OK) {
-        std::cerr << "Error creating vectors table: " << errMsg << std::endl;
+        LOG_ERROR("Storage", "creating vectors table failed: " << errMsg);
         sqlite3_free(errMsg);
         return false;
     }
 
     if (sqlite3_exec(db, createDocumentsTable, nullptr, nullptr, &errMsg) != SQLITE_OK) {
-        std::cerr << "Error creating documents table: " << errMsg << std::endl;
+        LOG_ERROR("Storage", "creating documents table failed: " << errMsg);
         sqlite3_free(errMsg);
         return false;
     }
 
-    std::cout << "[StorageManager] Database schema initialized.\n";
+    LOG_DEBUG("Storage", "schema initialized");
     return true;
 }
 
@@ -227,7 +231,7 @@ bool StorageManager::deleteVector(int id)
 
     if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
-        std::cerr << "Failed to prepare DELETE statement.\n";
+        LOG_ERROR("Storage", "failed to prepare DELETE statement: " << sqliteError(db));
         return false;
     }
 
@@ -235,7 +239,7 @@ bool StorageManager::deleteVector(int id)
 
     if (sqlite3_step(stmt) != SQLITE_DONE)
     {
-        std::cerr << "Failed to delete vector.\n";
+        LOG_ERROR("Storage", "failed to delete vector: " << sqliteError(db));
         sqlite3_finalize(stmt);
         return false;
     }
@@ -257,7 +261,7 @@ bool StorageManager::saveDocument(const StoredDocument& document)
 
     if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
-        std::cerr << "Failed to prepare document INSERT statement.\n";
+        LOG_ERROR("Storage", "failed to prepare document INSERT statement: " << sqliteError(db));
         return false;
     }
 
@@ -291,7 +295,7 @@ bool StorageManager::saveDocument(const StoredDocument& document)
 
     if (sqlite3_step(stmt) != SQLITE_DONE)
     {
-        std::cerr << "Failed to insert document.\n";
+        LOG_ERROR("Storage", "failed to insert document: " << sqliteError(db));
         sqlite3_finalize(stmt);
         return false;
     }
@@ -314,7 +318,7 @@ std::vector<StoredDocument> StorageManager::loadDocuments()
 
     if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
-        std::cerr << "Failed to prepare document SELECT statement.\n";
+        LOG_ERROR("Storage", "failed to prepare document SELECT statement: " << sqliteError(db));
         return documents;
     }
 
@@ -337,8 +341,7 @@ std::vector<StoredDocument> StorageManager::loadDocuments()
 
         if (document.emb.empty())
         {
-            std::cerr << "[StorageManager] Skipping document " << document.id
-                      << ": missing or malformed embedding.\n";
+            LOG_WARN("Storage", "skipping document " << document.id << ": missing or malformed embedding");
             continue;
         }
 
@@ -360,7 +363,7 @@ bool StorageManager::deleteDocument(int id)
 
     if (!db || sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
     {
-        std::cerr << "Failed to prepare document DELETE statement.\n";
+        LOG_ERROR("Storage", "failed to prepare document DELETE statement: " << sqliteError(db));
         return false;
     }
 
@@ -368,7 +371,7 @@ bool StorageManager::deleteDocument(int id)
 
     if (sqlite3_step(stmt) != SQLITE_DONE)
     {
-        std::cerr << "Failed to delete document.\n";
+        LOG_ERROR("Storage", "failed to delete document: " << sqliteError(db));
         sqlite3_finalize(stmt);
         return false;
     }

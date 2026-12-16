@@ -1,6 +1,6 @@
 #include "document_db.h"
 
-#include <iostream>
+#include "logger.h"
 
 DocumentDB::DocumentDB(StorageManager *storage)
     : hnsw(16, 200),
@@ -27,8 +27,7 @@ void DocumentDB::loadFromStorage()
         // distance functions read past the end of the shorter vector.
         if (static_cast<int>(document.emb.size()) != dims)
         {
-            std::cerr << "[DocumentDB] Skipping stored document " << document.id << ": "
-                      << document.emb.size() << " dims, expected " << dims << ".\n";
+            LOG_WARN("DocumentDB", "skipping stored document " << document.id << ": " << document.emb.size() << " dims, expected " << dims);
             continue;
         }
 
@@ -150,6 +149,13 @@ std::vector<DocItem> DocumentDB::all()
         r.push_back(v);
 
     return r;
+}
+
+bool DocumentDB::contains(int id)
+{
+    std::lock_guard<std::mutex> lk(mu);
+
+    return store.count(id) > 0;
 }
 
 size_t DocumentDB::size()

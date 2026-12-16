@@ -68,7 +68,10 @@ public:
         float max_dist = 0.7f
     );
 
+    // false if the id does not exist or SQLite failed; use contains() to tell them apart.
     bool remove(int id);
+
+    bool contains(int id);
 
     std::vector<DocItem> all();
 

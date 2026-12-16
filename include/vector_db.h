@@ -34,7 +34,10 @@ public:
     int insert(const std::string &meta, const std::string &cat,
             const std::vector<float> &emb, DistFn dist);
 
+    // false if the id does not exist or SQLite failed; use contains() to tell them apart.
     bool remove(int id);
+
+    bool contains(int id);
 
     struct Hit
     {

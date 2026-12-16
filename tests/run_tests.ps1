@@ -17,7 +17,7 @@ if (-not (Test-Path sqlite3.o)) {
 $sources = @(Get-ChildItem tests/*.cpp, src/*.cpp | ForEach-Object { $_.FullName })
 
 Write-Host "Building tests..."
-g++ -std=c++17 -O1 -Wall $sources sqlite3.o -Iinclude -Ithird_party/sqlite -Itests -o build/vf_tests.exe -lws2_32
+g++ -std=c++17 -O1 -Wall $sources sqlite3.o -Iinclude -Ithird_party -Ithird_party/sqlite -Itests -o build/vf_tests.exe -lws2_32
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 .\build\vf_tests.exe @args

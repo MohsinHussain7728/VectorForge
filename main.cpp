@@ -13,6 +13,7 @@
 #include "document_routes.h"
 #include "server_routes.h"
 #include "storage_manager.h"
+#include "logger.h"
 #include <iostream>
 #include <vector>
 #include <string>
@@ -94,7 +95,9 @@ static const int DIMS = 16;   // demo vectors
 // =====================================================================
 
 int main() {
-    // VectorDB   db(DIMS);//changed to->
+    if (!logger::configureFromEnv())
+        LOG_WARN("Main", "ignoring invalid VF_LOG_LEVEL (use debug, info, warn, error or off)");
+
     StorageManager storage;
 
     if (!storage.open("data/vectorforge.db")) {
@@ -118,12 +121,14 @@ int main() {
 
     // Check Ollama at startup (non-fatal)
     bool ollamaUp = ollama.isAvailable();
-    std::cout << "=== VectorDB Engine ===" << std::endl;
-    std::cout << "http://localhost:8080" << std::endl;
-    std::cout << db.size() << " vectors | " << DIMS << " dims | HNSW+KD-Tree+BruteForce" << std::endl;
-    std::cout << "Ollama: " << (ollamaUp ? "ONLINE" : "OFFLINE (install from ollama.com)") << std::endl;
-    if (ollamaUp) std::cout << "  embed model: " << ollama.embedModel
-                            << "  gen model: "   << ollama.genModel << std::endl;
+    LOG_INFO("Main", "=== VectorForge === http://localhost:8080");
+    LOG_INFO("Main", "restored " << db.size() << " vectors (" << DIMS << " dims) and "
+                     << docDB.size() << " document chunks | HNSW + KD-Tree + BruteForce");
+    if (ollamaUp)
+        LOG_INFO("Main", "Ollama ONLINE | embed model: " << ollama.embedModel
+                         << " | gen model: " << ollama.genModel);
+    else
+        LOG_WARN("Main", "Ollama OFFLINE: document features unavailable (install from ollama.com, run 'ollama serve')");
 
     httplib::Server svr;
 
@@ -147,7 +152,11 @@ int main() {
 
     // ── DOCUMENT + RAG ENDPOINTS ──────────────────────────────────────
 
-    svr.listen("0.0.0.0", 8080);
+    if (!svr.listen("0.0.0.0", 8080)) {
+        LOG_ERROR("Main", "could not listen on port 8080 (already in use?)");
+        storage.close();
+        return 1;
+    }
 
     storage.close();
 

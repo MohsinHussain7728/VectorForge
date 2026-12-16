@@ -8,6 +8,7 @@
 #include "document_routes.h"
 #include "httplib.h"
 #include "json_utils.h"
+#include "logger.h"
 #include "ollama_client.h"
 #include "server_routes.h"
 #include "storage_manager.h"
@@ -16,9 +17,12 @@
 #include <sqlite3.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <regex>
+#include <sstream>
 #include <thread>
 
 static const int DIMS = 16;
@@ -29,6 +33,7 @@ static const int DIMS = 16;
 struct MockOllama {
     enum Mode { Ok, ModelMissing, FailFromSecondCall, OtherModelDims };
     std::atomic<int> mode{Ok}, calls{0};
+    std::atomic<bool> generateFails{false};
     std::mutex mu;
     std::string lastBody;
     httplib::Server svr;
@@ -61,9 +66,14 @@ struct MockOllama {
                 res.set_content("{\"embedding\":[0.1,0.2,0.3,0.4,0.5]}", "application/json");
                 return;
             }
-            res.set_content(embedJson(extractStr(req.body, "prompt")), "application/json");
+            res.set_content(embedJson(Json::parse(req.body)["prompt"].get<std::string>()), "application/json");
         });
-        svr.Post("/api/generate", [](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/generate", [this](const httplib::Request&, httplib::Response& res) {
+            if (generateFails) {
+                res.status = 500;
+                res.set_content("{\"error\":\"llama runner crashed\"}", "application/json");
+                return;
+            }
             res.set_content("{\"response\":\"mock answer\"}", "application/json");
         });
         port = svr.bind_to_any_port("127.0.0.1");
@@ -158,8 +168,7 @@ TEST(api_vector_insert_search_items_delete_flow) {
     App app;
     auto r = app.post("/insert", insertBody("first", 0.1f));
     CHECK(r && r->status == 200);
-    int id = extractInt(r->body, "id", -1);
-    CHECK_EQ(id, 1);
+    CHECK_EQ(Json::parse(r->body)["id"].get<int>(), 1);
     app.post("/insert", insertBody("second", -0.5f));
 
     for (std::string algo : {"bruteforce", "kdtree", "hnsw"}) {
@@ -192,32 +201,93 @@ TEST(api_vector_invalid_input_is_rejected_without_storing) {
     CHECK(has(app.get("/stats"), "\"count\":0"));
 }
 
-KNOWN_BUG(api_vector_invalid_input_returns_400,
-          "validation errors are returned with HTTP 200") {
+TEST(api_vector_insert_invalid_body_returns_400) {
     App app;
-    CHECK_EQ(app.post("/insert", "{\"metadata\":\"m\",\"embedding\":[1,2,3]}")->status, 400);
-    CHECK_EQ(app.get("/search?v=1,2,3")->status, 400);
+    const std::string v = vec16(0.1f);
+    for (std::string body : {
+             std::string("{\"metadata\":\"m\",\"embedding\":[1,2,3]}"),                 // wrong dims
+             std::string("not json"),
+             std::string("{\"embedding\":[" + v + "]}"),                                 // no metadata
+             std::string("{\"metadata\":\"\",\"embedding\":[" + v + "]}"),               // empty metadata
+             std::string("{\"metadata\":\"m\"}"),                                        // no embedding
+             std::string("{\"metadata\":\"m\",\"embedding\":[\"x\"," + v + "]}"),        // non-numeric
+             std::string("{\"metadata\":\"m\",\"embedding\":[1e999," + vec16(0.1f).substr(v.find(',') + 1) + "]}"),  // overflow
+         }) {
+        auto r = app.post("/insert", body);
+        CHECK(r);
+        if (r->status != 400) throw vt::Failure{"expected 400 for body " + body + ", got " + std::to_string(r->status)};
+        CHECK(has(r, "\"error\""));
+    }
+    CHECK(has(app.get("/stats"), "\"count\":0"));
 }
 
-KNOWN_BUG(api_delete_missing_vector_returns_404,
-          "deleting a missing id returns HTTP 200 {\"ok\":false}") {
+TEST(api_vector_insert_wrong_dims_message_names_both_sizes) {
     App app;
-    CHECK_EQ(app.del("/delete/42")->status, 404);
+    CHECK(has(app.post("/insert", "{\"metadata\":\"m\",\"embedding\":[1,2,3]}"), "need 16D embedding, got 3D"));
 }
 
-KNOWN_BUG(api_delete_id_overflow_returns_400,
-          "std::stoi throws on a huge id -> HTTP 500") {
-    App app;
-    CHECK_EQ(app.del("/delete/99999999999999")->status, 400);
-}
-
-KNOWN_BUG(api_search_negative_k_returns_400,
-          "k<=0 is not validated: returns HTTP 200 with empty results") {
+TEST(api_search_and_benchmark_invalid_params_return_400) {
     App app;
     app.post("/insert", insertBody("a", 0.1f));
-    auto r = app.get("/search?v=" + vec16(0.1f) + "&k=-1&algo=bruteforce");
-    CHECK(r);
-    CHECK_EQ(r->status, 400);
+    const std::string v = "v=" + vec16(0.1f);
+    for (std::string path : {"/search", "/benchmark"})
+        for (std::string q : {
+                 std::string(""),                          // no v
+                 std::string("v=1,2,3"),                   // wrong dims
+                 std::string("v=1,x,3"),                   // not numbers
+                 std::string("v=nan," + vec16(0).substr(vec16(0).find(',') + 1)),
+                 v + "&k=0", v + "&k=-1", v + "&k=1001", v + "&k=abc", v + "&k=2.5",
+                 v + "&metric=hamming",
+             }) {
+            auto r = app.get(path + "?" + q);
+            CHECK(r);
+            if (r->status != 400)
+                throw vt::Failure{"expected 400 for " + path + "?" + q + ", got " + std::to_string(r->status)};
+        }
+    CHECK_EQ(app.get("/search?" + v + "&algo=annoy")->status, 400);
+    CHECK(has(app.get("/search?" + v + "&metric=hamming"), "cosine, euclidean, manhattan"));
+}
+
+TEST(api_search_valid_params_and_defaults_return_200) {
+    App app;
+    app.post("/insert", insertBody("a", 0.1f));
+    const std::string v = "v=" + vec16(0.1f);
+    for (std::string q : {v, v + "&k=1", v + "&k=1000", v + "&metric=manhattan&algo=kdtree"}) {
+        auto r = app.get("/search?" + q);
+        CHECK(r && r->status == 200);
+        CHECK(has(r, "\"metadata\":\"a\""));
+    }
+    CHECK(has(app.get("/search?" + v), "\"algo\":\"hnsw\",\"metric\":\"cosine\""));   // defaults
+}
+
+TEST(api_delete_vector_status_codes) {
+    App app;
+    app.post("/insert", insertBody("a", 0.1f));
+    CHECK_EQ(app.del("/delete/42")->status, 404);
+    CHECK(has(app.del("/delete/42"), "vector 42 not found"));
+    CHECK_EQ(app.del("/delete/99999999999999")->status, 400);   // used to be 500 (std::stoi overflow)
+    CHECK_EQ(app.del("/delete/1")->status, 200);
+    CHECK_EQ(app.del("/delete/1")->status, 404);                // already gone
+}
+
+TEST(api_delete_vector_storage_failure_returns_500_and_keeps_vector) {
+    App app;
+    app.post("/insert", insertBody("a", 0.1f));
+    sqlite3* h = nullptr;
+    sqlite3_open(app.dbPath.c_str(), &h);
+    sqlite3_exec(h, "DROP TABLE vectors;", nullptr, nullptr, nullptr);
+    sqlite3_close(h);
+    CHECK_EQ(app.del("/delete/1")->status, 500);
+    CHECK(has(app.get("/stats"), "\"count\":1"));
+}
+
+TEST(api_unknown_route_returns_json_404) {
+    App app;
+    auto r = app.get("/nope");
+    CHECK(r && r->status == 404);
+    CHECK(has(r, "\"error\":\"not found: GET /nope\""));
+    CHECK_EQ(r->get_header_value("Content-Type"), std::string("application/json"));
+    CHECK_EQ(app.client().Put("/insert", "{}", "application/json")->status, 404);
 }
 
 // ── Document routes ─────────────────────────────────────────────────
@@ -256,19 +326,46 @@ TEST(api_doc_long_text_is_chunked) {
     CHECK(has(app.get("/doc/list"), "Long [3/3]"));
 }
 
-TEST(api_doc_missing_fields_rejected) {
+TEST(api_doc_invalid_input_returns_400_without_calling_ollama) {
     App app;
+    for (std::string body : {"{\"title\":\"T\"}", "{\"text\":\"x\"}", "{}", "not json",
+                             "{\"title\":\"T\",\"text\":\"   \\n\\t  \"}"}) {   // whitespace-only text
+        auto r = app.post("/doc/insert", body);
+        CHECK(r);
+        if (r->status != 400) throw vt::Failure{"/doc/insert " + body + " -> " + std::to_string(r->status)};
+    }
     CHECK(has(app.post("/doc/insert", R"({"title":"T"})"), "need title and text"));
-    CHECK(has(app.post("/doc/search", R"({"k":3})"), "need question"));
-    CHECK(has(app.post("/doc/ask", "{}"), "need question"));
-    CHECK_EQ(app.mock.calls.load(), 0);   // Ollama never called
+    CHECK(has(app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"  \"}"), "contains no words"));
+
+    for (std::string path : {"/doc/search", "/doc/ask"})
+        for (std::string body : {"{}", "{\"question\":\"\"}", "{\"question\":\"   \"}",
+                                 "{\"question\":\"q\",\"k\":0}", "{\"question\":\"q\",\"k\":51}",
+                                 "{\"question\":\"q\",\"k\":\"3\"}", "{\"question\":\"q\",\"k\":2.5}"}) {
+            auto r = app.post(path, body);
+            CHECK(r);
+            if (r->status != 400) throw vt::Failure{path + " " + body + " -> " + std::to_string(r->status)};
+        }
+    CHECK(has(app.post("/doc/search", R"({"question":"q","k":0})"), "from 1 to 50"));
+    CHECK_EQ(app.mock.calls.load(), 0);   // Ollama never called for invalid input
+    CHECK_EQ(app.docDB->size(), 0u);
 }
 
-KNOWN_BUG(api_doc_missing_fields_return_400,
-          "validation errors are returned with HTTP 200") {
+TEST(api_doc_k_bounds_accepted) {
     App app;
-    CHECK_EQ(app.post("/doc/insert", R"({"title":"T"})")->status, 400);
-    CHECK_EQ(app.post("/doc/search", "{}")->status, 400);
+    app.post("/doc/insert", R"({"title":"A","text":"alpha"})");
+    CHECK_EQ(app.post("/doc/search", R"({"question":"alpha","k":1})")->status, 200);
+    CHECK_EQ(app.post("/doc/search", R"({"question":"alpha","k":50})")->status, 200);
+    CHECK_EQ(app.post("/doc/search", R"({"question":"alpha"})")->status, 200);   // default k
+}
+
+TEST(api_delete_document_status_codes) {
+    App app;
+    app.post("/doc/insert", R"({"title":"A","text":"alpha"})");
+    CHECK_EQ(app.del("/doc/delete/9")->status, 404);
+    CHECK(has(app.del("/doc/delete/9"), "document 9 not found"));
+    CHECK_EQ(app.del("/doc/delete/99999999999999")->status, 400);
+    CHECK_EQ(app.del("/doc/delete/1")->status, 200);
+    CHECK_EQ(app.del("/doc/delete/1")->status, 404);
 }
 
 TEST(api_doc_ollama_model_missing_returns_503_with_reason) {
@@ -330,30 +427,31 @@ TEST(api_doc_survives_restart) {
     vt::removeFile(path);
 }
 
-KNOWN_BUG(api_doc_unicode_escape_in_request_is_decoded,
-          "\\uXXXX in request JSON is stored literally (e.g. 'cafu00e9')") {
+TEST(api_doc_unicode_escape_in_request_is_decoded) {
     App app;
     app.post("/doc/insert", "{\"title\":\"caf\\u00e9\",\"text\":\"x\"}");   // literal \u escape on the wire
     CHECK(has(app.get("/doc/list"), "caf\xC3\xA9"));
 }
 
-KNOWN_BUG(api_doc_control_chars_sent_to_ollama_are_escaped,
-          "OllamaClient::esc only escapes \\n \\r \\t: other control chars make invalid JSON") {
+TEST(api_doc_control_chars_sent_to_ollama_are_escaped) {
     App app;
-    app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"bell\x01here\"}");
-    std::lock_guard<std::mutex> lk(app.mock.mu);
-    CHECK(app.mock.lastBody.find('\x01') == std::string::npos);
+    CHECK_EQ(app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"bell\\u0001here\"}")->status, 200);
+    {
+        std::lock_guard<std::mutex> lk(app.mock.mu);
+        CHECK(app.mock.lastBody.find('\x01') == std::string::npos);
+        CHECK(app.mock.lastBody.find("bell\\u0001here") != std::string::npos);
+    }
+    CHECK(has(app.get("/doc/list"), "bell\\u0001here"));   // and in our own JSON output
 }
 
-TEST(api_search_k_zero_or_negative_does_not_crash) {
+TEST(api_search_k_zero_or_negative_is_rejected_without_crash) {
     App app;
     app.post("/insert", insertBody("a", 0.1f));
     for (std::string algo : {"kdtree", "bruteforce", "hnsw"})   // kdtree k=0 used to kill the server
         for (std::string k : {"0", "-1"}) {
             auto r = app.get("/search?v=" + vec16(0.1f) + "&k=" + k + "&algo=" + algo);
             CHECK(r);
-            CHECK(r->status != 500);
-            CHECK(has(r, "\"results\":[]"));
+            CHECK_EQ(r->status, 400);
         }
     CHECK(has(app.get("/stats"), "\"count\":1"));   // server still alive
 }
@@ -380,4 +478,121 @@ TEST(api_doc_embedding_dimension_change_returns_409) {
     CHECK_EQ(app.docDB->size(), 1u);
     CHECK_EQ(app.post("/doc/search", R"({"question":"alpha"})")->status, 409);   // used to read out of bounds
     CHECK_EQ(app.post("/doc/ask", R"({"question":"alpha"})")->status, 409);
+}
+
+// ── Response contract (Task 4) ──────────────────────────────────────
+
+// Every error must be exactly {"error": <non-empty string>, "code": <expected>}.
+static void checkError(const httplib::Result& r, int status, const std::string& code, const std::string& what) {
+    if (!r) throw vt::Failure{what + ": no response"};
+    if (r->status != status)
+        throw vt::Failure{what + ": status " + std::to_string(r->status) + ", want " + std::to_string(status) + " body " + r->body};
+    if (r->get_header_value("Content-Type") != "application/json")
+        throw vt::Failure{what + ": Content-Type " + r->get_header_value("Content-Type")};
+    Json j = Json::parse(r->body, nullptr, false);
+    if (!j.is_object() || j.size() != 2 || !j["error"].is_string() || j["error"].get<std::string>().empty() ||
+        !j["code"].is_string())
+        throw vt::Failure{what + ": not {error,code}: " + r->body};
+    if (j["code"].get<std::string>() != code)
+        throw vt::Failure{what + ": code " + j["code"].get<std::string>() + ", want " + code};
+}
+
+TEST(api_every_error_follows_the_contract) {
+    App app;
+    const std::string v = "v=" + vec16(0.1f);
+    app.post("/insert", insertBody("a", 0.1f));
+    app.post("/doc/insert", R"({"title":"A","text":"alpha"})");
+
+    checkError(app.post("/insert", "{oops"), 400, "invalid_json", "insert malformed JSON");
+    checkError(app.post("/insert", "[1]"), 400, "invalid_json", "insert array body");
+    checkError(app.post("/insert", "{\"metadata\":5,\"embedding\":[" + vec16(0.1f) + "]}"), 400, "invalid_argument", "insert metadata number");
+    checkError(app.post("/insert", "{\"metadata\":\"m\",\"category\":5,\"embedding\":[" + vec16(0.1f) + "]}"), 400, "invalid_argument", "insert category number");
+    checkError(app.get("/search?v=1,2"), 400, "invalid_argument", "search dims");
+    checkError(app.get("/benchmark?" + v + "&k=0"), 400, "invalid_argument", "benchmark k");
+    checkError(app.del("/delete/99999999999999"), 400, "invalid_argument", "delete overflow");
+    checkError(app.del("/delete/7"), 404, "not_found", "delete missing vector");
+    checkError(app.post("/doc/insert", "{oops"), 400, "invalid_json", "doc insert malformed JSON");
+    checkError(app.post("/doc/insert", R"({"title":123,"text":"x"})"), 400, "invalid_argument", "doc insert title number");
+    checkError(app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"raw\x01" "ctrl\"}"), 400, "invalid_json", "raw control char");
+    checkError(app.post("/doc/search", "{oops"), 400, "invalid_json", "doc search malformed");
+    checkError(app.post("/doc/ask", R"({"question":"q","k":"3"})"), 400, "invalid_argument", "doc ask k string");
+    checkError(app.del("/doc/delete/9"), 404, "not_found", "delete missing doc");
+    checkError(app.get("/nope"), 404, "not_found", "unknown route");
+
+    app.mock.mode = MockOllama::OtherModelDims;
+    checkError(app.post("/doc/search", R"({"question":"alpha"})"), 409, "dimension_mismatch", "dims changed");
+    app.mock.mode = MockOllama::ModelMissing;
+    checkError(app.post("/doc/search", R"({"question":"alpha"})"), 503, "ollama_unavailable", "ollama 404");
+
+    sqlite3* h = nullptr;
+    sqlite3_open(app.dbPath.c_str(), &h);
+    sqlite3_exec(h, "DROP TABLE vectors;", nullptr, nullptr, nullptr);
+    sqlite3_close(h);
+    checkError(app.post("/insert", insertBody("b", 0.2f)), 500, "storage_error", "storage failure");
+}
+
+TEST(api_doc_ask_generation_failure_returns_503) {
+    App app;
+    app.post("/doc/insert", R"({"title":"A","text":"alpha"})");
+    app.mock.generateFails = true;   // used to return 200 with "ERROR: ..." as the answer
+    auto r = app.post("/doc/ask", R"({"question":"alpha"})");
+    checkError(r, 503, "ollama_unavailable", "generate failure");
+    CHECK(has(r, "Answer generation failed: Ollama returned HTTP 500: llama runner crashed"));
+}
+
+TEST(api_ollama_error_message_is_extracted) {
+    App app;
+    app.mock.mode = MockOllama::ModelMissing;
+    auto r = app.post("/doc/search", R"({"question":"x"})");
+    CHECK(has(r, "Ollama returned HTTP 404: mock failure"));   // Ollama's own message, not raw JSON
+}
+
+TEST(api_success_responses_are_valid_json_with_expected_fields) {
+    App app;
+    app.post("/insert", insertBody("a", 0.1f));
+    app.post("/doc/insert", R"({"title":"café","text":"alpha beta"})");
+
+    auto s = Json::parse(app.get("/search?v=" + vec16(0.1f) + "&k=1")->body);
+    CHECK(s["results"].is_array() && s["results"][0]["distance"].is_number());
+    CHECK(s["results"][0]["embedding"].size() == 16u);
+    CHECK(s["latencyUs"].is_number_integer());
+
+    auto st = Json::parse(app.get("/status")->body);
+    for (const char* k : {"ollamaAvailable", "embedModel", "genModel", "docCount", "docDims", "demoDims", "demoCount"})
+        CHECK(st.contains(k));
+    CHECK(Json::parse(app.get("/stats")->body)["algorithms"].size() == 3u);
+    CHECK(Json::parse(app.get("/items")->body).is_array());
+
+    auto list = Json::parse(app.get("/doc/list")->body);
+    CHECK(list.is_array() && list[0]["title"].get<std::string>() == "caf\xC3\xA9");
+
+    auto a = Json::parse(app.post("/doc/ask", R"({"question":"alpha beta","k":1})")->body);
+    CHECK(a["answer"].get<std::string>() == "mock answer");
+    CHECK(a["contexts"][0]["distance"].is_number());
+    CHECK(a["docCount"].get<int>() == 1);
+}
+
+TEST(api_doc_list_preview_does_not_split_utf8) {
+    App app;
+    std::string text(119, 'a');
+    text += "\\u00e9 tail";   // é is bytes 119-120: straddles the 120-byte cut
+    app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"" + text + "\"}");
+    auto list = Json::parse(app.get("/doc/list")->body);   // would hold U+FFFD if split
+    std::string preview = list[0]["preview"].get<std::string>();
+    CHECK_EQ(preview, std::string(119, 'a') + "\xE2\x80\xA6");   // cut before é, then …
+}
+
+TEST(api_access_log_has_one_line_per_request) {
+    App app;
+    std::ostringstream buf;
+    logger::setSink(&buf);
+    app.get("/stats");
+    app.get("/nope");
+    // The log line is written after the response is sent: wait briefly for it.
+    for (int i = 0; i < 100 && buf.str().find("GET /nope") == std::string::npos; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    logger::setSink(nullptr);
+    std::string out = buf.str();
+    CHECK(std::regex_search(out, std::regex(R"(INFO  \[HTTP\] GET /stats -> 200 \(\d+ ms\))")));
+    CHECK(std::regex_search(out, std::regex(R"(WARN  \[HTTP\] GET /nope -> 404 \(\d+ ms\))")));
 }
