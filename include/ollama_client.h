@@ -12,11 +12,11 @@ private:
     std::string host;
     int port;
 
-    std::string esc(const std::string& s);
-
+    // Returns empty on a malformed response.
     std::vector<float> parseEmbedding(const std::string& body);
 
-    std::string parseResponse(const std::string& body);
+    // "Ollama returned HTTP <status>: <Ollama's error message or body>"
+    static std::string describeHttpError(const httplib::Response& res);
 
 public:
 
@@ -32,5 +32,7 @@ public:
     // which covers Ollama still loading the model after a cold start.
     std::vector<float> embed(const std::string& text, std::string* error = nullptr);
 
-    std::string generate(const std::string& prompt);
+    // On failure: with `error`, returns "" and sets the reason; without it,
+    // returns an "ERROR: ..." string (legacy behaviour).
+    std::string generate(const std::string& prompt, std::string* error = nullptr);
 };

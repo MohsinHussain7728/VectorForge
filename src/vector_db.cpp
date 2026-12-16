@@ -1,6 +1,6 @@
 #include "vector_db.h"
 
-#include <iostream>
+#include "logger.h"
 
 VectorDB::VectorDB(int d, StorageManager* storage)
     : kdt(d),
@@ -26,8 +26,7 @@ void VectorDB::loadFromStorage()
         // functions read past the end of the array.
         if ((int)v.emb.size() != dims)
         {
-            std::cerr << "[VectorDB] Skipping stored vector " << v.id << ": "
-                      << v.emb.size() << " dims, expected " << dims << ".\n";
+            LOG_WARN("VectorDB", "skipping stored vector " << v.id << ": " << v.emb.size() << " dims, expected " << dims);
             continue;
         }
 
@@ -164,6 +163,12 @@ HNSW::GraphInfo VectorDB::hnswInfo()
 {
     std::lock_guard<std::mutex> lk(mu);
     return hnsw.getInfo();
+}
+
+bool VectorDB::contains(int id)
+{
+    std::lock_guard<std::mutex> lk(mu);
+    return store.count(id) > 0;
 }
 
 size_t VectorDB::size()
