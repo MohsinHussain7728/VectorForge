@@ -596,3 +596,30 @@ TEST(api_access_log_has_one_line_per_request) {
     CHECK(std::regex_search(out, std::regex(R"(INFO  \[HTTP\] GET /stats -> 200 \(\d+ ms\))")));
     CHECK(std::regex_search(out, std::regex(R"(WARN  \[HTTP\] GET /nope -> 404 \(\d+ ms\))")));
 }
+
+// ── Transactions (Task 5) ───────────────────────────────────────────
+
+TEST(api_doc_insert_storage_failure_stores_no_chunks) {
+    App app;
+    sqlite3* h = nullptr;
+    sqlite3_open(app.dbPath.c_str(), &h);   // make chunk 2 of 3 fail inside SQLite
+    sqlite3_exec(h, "CREATE TRIGGER fail_doc BEFORE INSERT ON documents WHEN NEW.id = 2"
+                    " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;", nullptr, nullptr, nullptr);
+    sqlite3_close(h);
+
+    std::string text;
+    for (int i = 0; i < 600; i++) text += "word ";   // 3 chunks
+    std::string body = "{\"title\":\"Long\",\"text\":\"" + text + "\"}";
+
+    auto r = app.post("/doc/insert", body);
+    checkError(r, 500, "storage_error", "doc insert with failing chunk");
+    CHECK(has(r, "none of its 3 chunk(s) were stored"));
+    CHECK_EQ(Json::parse(app.get("/doc/list")->body).size(), 0u);   // chunk 1 not left behind
+
+    sqlite3_open(app.dbPath.c_str(), &h);
+    sqlite3_exec(h, "DROP TRIGGER fail_doc;", nullptr, nullptr, nullptr);
+    sqlite3_close(h);
+    auto ok = app.post("/doc/insert", body);
+    CHECK(ok && ok->status == 200);
+    CHECK(has(ok, "\"ids\":[1,2,3]"));
+}

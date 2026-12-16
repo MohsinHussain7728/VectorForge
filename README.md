@@ -768,7 +768,7 @@ Run:
 You should see something similar to:
 
 ```text
-2026-12-17T10:15:03.101Z INFO  [Storage] database opened: data/vectorforge.db
+2026-12-17T10:15:03.101Z INFO  [Storage] database opened: data/vectorforge.db (journal: wal)
 2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
 2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 11 document chunks | HNSW + KD-Tree + BruteForce
 2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
@@ -1005,7 +1005,7 @@ CREATE TABLE vectors (
 
 ## Vector Insert Persistence
 
-When a vector is inserted:
+When a vector is inserted, it is written to SQLite **first** and only then added to memory, so a failed write never leaves a vector that exists in memory but disappears on restart:
 
 ```text
 POST /insert
@@ -1013,16 +1013,14 @@ POST /insert
       ▼
    VectorDB
       │
-      ├── In-memory store
+      ▼
+StorageManager ──► SQLite        (failure → 500 storage_error, nothing changed)
+      │
+      ▼
+In-memory store
       ├── Brute Force
       ├── KD-Tree
       └── HNSW
-      │
-      ▼
-StorageManager
-      │
-      ▼
-SQLite
 ```
 
 ---
@@ -1051,7 +1049,7 @@ VectorDB
        └── HNSW rebuilt
 ```
 
-The next available vector ID is also restored.
+The next available ID is also restored. It is computed from `MAX(id)` in the table, not only from the rows that loaded, so a row skipped as malformed still reserves its ID and is never overwritten by a new insert. Inserts use plain `INSERT` (not `INSERT OR REPLACE`): an ID collision is an error, never a silent overwrite.
 
 For example:
 
@@ -1093,6 +1091,18 @@ SQLite
 ```
 
 This keeps the persistent database and in-memory indexes synchronized.
+
+---
+
+## Transactions and Concurrency
+
+**Atomic document inserts.** `POST /doc/insert` splits a long text into several chunks. All of them are written in one SQLite transaction (`DocumentDB::insertBatch`): if any chunk fails to save, the whole transaction is rolled back and the API returns `500 storage_error` with *"none of its N chunk(s) were stored"*. A document is never left half-stored, and no IDs are used up by the failed attempt.
+
+**One lock around the connection.** VectorDB and DocumentDB share one SQLite connection. `StorageManager` guards it with a mutex, and a `StorageManager::Transaction` (RAII: rolls back on destruction unless `commit()` succeeded) holds that lock for its whole lifetime. Without this, a vector saved by another request while a document transaction was open would join that transaction and be rolled back with it.
+
+**WAL journal.** The database is opened with `PRAGMA journal_mode=WAL` and a 5-second busy timeout, so a reader (for example the `sqlite3` CLI) does not block the server, and a briefly locked database is retried instead of failing at once.
+
+> **Backups:** with WAL, recent writes can live in `data/vectorforge.db-wal` until SQLite checkpoints them. Stop the server before copying the database, or copy `vectorforge.db`, `vectorforge.db-wal` and `vectorforge.db-shm` together.
 
 ---
 

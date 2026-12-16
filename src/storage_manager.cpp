@@ -27,6 +27,8 @@ StorageManager::~StorageManager() {
 }
 
 bool StorageManager::open(const std::string& dbPath) {
+    std::lock_guard<std::recursive_mutex> lk(mu);
+    close();   // reopening: release the previous connection
     if (sqlite3_open(dbPath.c_str(), &db) != SQLITE_OK) {
         LOG_ERROR("Storage", "failed to open database " << dbPath << ": " << sqliteError(db));
 
@@ -35,11 +37,27 @@ bool StorageManager::open(const std::string& dbPath) {
         return false;
     }
 
-    LOG_INFO("Storage", "database opened: " << dbPath);
+    // Write-ahead log: crash-safe commits, and readers (e.g. a DB browser)
+    // do not block the server. Not fatal if unsupported (e.g. network drives).
+    std::string mode;
+    sqlite3_exec(db, "PRAGMA journal_mode=WAL;",
+                 [](void* out, int, char** vals, char**) {
+                     *static_cast<std::string*>(out) = vals[0] ? vals[0] : "";
+                     return 0;
+                 },
+                 &mode, nullptr);
+    if (mode != "wal")
+        LOG_WARN("Storage", "WAL journal mode unavailable, using '" << mode << "'");
+
+    // Wait up to 5 s instead of failing at once if another process holds a lock.
+    sqlite3_busy_timeout(db, 5000);
+
+    LOG_INFO("Storage", "database opened: " << dbPath << " (journal: " << mode << ")");
     return true;
 }
 
 void StorageManager::close() {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     if (db != nullptr) {
         sqlite3_close(db);
         db = nullptr;
@@ -81,8 +99,9 @@ std::vector<float> StorageManager::deserializeEmbedding(
 
 bool StorageManager::saveVector(const VectorItem& item)
 {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     const char* sql =
-        "INSERT OR REPLACE INTO vectors(id, metadata, category, embedding) VALUES(?, ?, ?, ?);";
+        "INSERT INTO vectors(id, metadata, category, embedding) VALUES(?, ?, ?, ?);";
 
     sqlite3_stmt* stmt;
 
@@ -135,6 +154,7 @@ bool StorageManager::saveVector(const VectorItem& item)
 
 std::vector<VectorItem> StorageManager::loadVectors()
 {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     std::vector<VectorItem> vectors;
 
     const char* sql =
@@ -181,6 +201,7 @@ std::vector<VectorItem> StorageManager::loadVectors()
 
 
 bool StorageManager::initializeSchema() {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     if (!db) {
         LOG_ERROR("Storage", "initializeSchema called before open()");
         return false;
@@ -224,6 +245,7 @@ bool StorageManager::initializeSchema() {
 
 bool StorageManager::deleteVector(int id)
 {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     const char* sql =
         "DELETE FROM vectors WHERE id = ?;";
 
@@ -252,8 +274,9 @@ bool StorageManager::deleteVector(int id)
 
 bool StorageManager::saveDocument(const StoredDocument& document)
 {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     const char* sql =
-        "INSERT OR REPLACE INTO documents "
+        "INSERT INTO documents "
         "(id, filename, chunk_text, embedding) "
         "VALUES (?, ?, ?, ?);";
 
@@ -308,6 +331,7 @@ bool StorageManager::saveDocument(const StoredDocument& document)
 
 std::vector<StoredDocument> StorageManager::loadDocuments()
 {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     std::vector<StoredDocument> documents;
 
     const char* sql =
@@ -356,6 +380,7 @@ std::vector<StoredDocument> StorageManager::loadDocuments()
 
 bool StorageManager::deleteDocument(int id)
 {
+    std::lock_guard<std::recursive_mutex> lk(mu);
     const char* sql =
         "DELETE FROM documents WHERE id = ?;";
 
@@ -379,4 +404,86 @@ bool StorageManager::deleteDocument(int id)
     sqlite3_finalize(stmt);
 
     return true;
+}
+
+
+bool StorageManager::exec(const char* sql)
+{
+    std::lock_guard<std::recursive_mutex> lk(mu);
+
+    if (!db)
+        return false;
+
+    char* errMsg = nullptr;
+    if (sqlite3_exec(db, sql, nullptr, nullptr, &errMsg) != SQLITE_OK)
+    {
+        LOG_ERROR("Storage", "'" << sql << "' failed: " << (errMsg ? errMsg : sqliteError(db)));
+        sqlite3_free(errMsg);
+        return false;
+    }
+    return true;
+}
+
+
+int StorageManager::maxId(const char* table)
+{
+    std::lock_guard<std::recursive_mutex> lk(mu);
+
+    std::string sql = std::string("SELECT COALESCE(MAX(id), 0) FROM ") + table + ";";
+    sqlite3_stmt* stmt;
+
+    if (!db || sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+    {
+        LOG_ERROR("Storage", "failed to read max id of " << table << ": " << sqliteError(db));
+        return 0;
+    }
+
+    int id = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : 0;
+    sqlite3_finalize(stmt);
+    return id;
+}
+
+int StorageManager::maxVectorId() { return maxId("vectors"); }
+
+int StorageManager::maxDocumentId() { return maxId("documents"); }
+
+
+// ── Transaction ─────────────────────────────────────────────────────
+
+StorageManager::Transaction::Transaction(StorageManager& s)
+    : sm(s), lock(s.mu)
+{
+    // IMMEDIATE takes the write lock now, so COMMIT cannot fail with BUSY later.
+    if (sm.exec("BEGIN IMMEDIATE;"))
+        state = State::Open;
+}
+
+StorageManager::Transaction::~Transaction()
+{
+    if (state == State::Open)
+        rollback();
+}
+
+bool StorageManager::Transaction::commit()
+{
+    if (state != State::Open)
+        return false;
+    if (!sm.exec("COMMIT;"))
+    {
+        rollback();
+        return false;
+    }
+    state = State::Done;
+    return true;
+}
+
+void StorageManager::Transaction::rollback()
+{
+    if (state != State::Open)
+        return;
+    // ROLLBACK can only fail if SQLite already rolled back (e.g. after an
+    // I/O error); either way the transaction is over.
+    if (sqlite3_get_autocommit(sm.db) == 0)
+        sm.exec("ROLLBACK;");
+    state = State::Done;
 }

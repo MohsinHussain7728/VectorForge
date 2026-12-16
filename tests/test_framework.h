@@ -50,9 +50,11 @@ inline std::string tempDbPath(const std::string& tag) {
     return p.string();
 }
 
+// Removes a SQLite file and its WAL side files.
 inline void removeFile(const std::string& path) {
     std::error_code ec;
-    std::filesystem::remove(path, ec);
+    for (const char* suffix : {"", "-wal", "-shm"})
+        std::filesystem::remove(path + suffix, ec);
 }
 
 } // namespace vt
