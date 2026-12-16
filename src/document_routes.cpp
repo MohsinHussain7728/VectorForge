@@ -101,17 +101,21 @@ void registerDocumentRoutes(
         if (rejectDimMismatch(docDB, embs[0].size(), res))
             return;
 
-        Json ids = Json::array();
+        std::vector<DocumentDB::NewChunk> batch;
         for (int i = 0; i < (int)chunks.size(); i++) {
             std::string chunkTitle = (chunks.size() > 1)
                 ? title + " [" + std::to_string(i+1) + "/" + std::to_string(chunks.size()) + "]"
                 : title;
-            int id = docDB.insert(chunkTitle, chunks[i], embs[i]);
-            if (id < 0) {
-                sendError(res, 500, err::StorageError, "failed to persist document chunk");
-                return;
-            }
-            ids.push_back(id);
+            batch.push_back({chunkTitle, chunks[i], std::move(embs[i])});
+        }
+
+        // All chunks in one transaction: a storage failure stores none of them.
+        std::vector<int> ids;
+        if (!docDB.insertBatch(batch, ids)) {
+            sendError(res, 500, err::StorageError,
+                      "failed to persist document; none of its " + std::to_string(chunks.size()) +
+                      " chunk(s) were stored");
+            return;
         }
 
         sendJson(res, {{"ids", ids},

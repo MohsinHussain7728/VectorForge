@@ -2,6 +2,8 @@
 
 #include "logger.h"
 
+#include <algorithm>
+
 DocumentDB::DocumentDB(StorageManager *storage)
     : hnsw(16, 200),
       storage(storage)
@@ -54,43 +56,74 @@ void DocumentDB::loadFromStorage()
         if (item.id >= nextId)
             nextId = item.id + 1;
     }
+
+    // Rows skipped above still own their ids: never hand those out again.
+    nextId = std::max(nextId, storage->maxDocumentId() + 1);
 }
 
 int DocumentDB::insert(const std::string &title,
                        const std::string &text,
                        const std::vector<float> &emb)
 {
+    std::vector<int> ids;
+    if (!insertBatch({NewChunk{title, text, emb}}, ids))
+        return -1;
+    return ids[0];
+}
+
+bool DocumentDB::insertBatch(const std::vector<NewChunk> &chunks, std::vector<int> &ids)
+{
     std::lock_guard<std::mutex> lk(mu);
+    ids.clear();
+
+    if (chunks.empty())
+        return false;
 
     // All chunks must share one embedding size. An empty store accepts any
     // size, so the embedding model can change once old documents are deleted.
-    if (emb.empty() || (!store.empty() && static_cast<int>(emb.size()) != dims))
-        return -1;
+    const size_t size = chunks[0].emb.size();
+    if (size == 0 || (!store.empty() && static_cast<int>(size) != dims))
+        return false;
+    for (const auto &c : chunks)
+        if (c.emb.size() != size)
+            return false;
 
-    const int id = nextId;
-
-    // Persist first: if SQLite fails, nothing in memory has changed.
-    // (HNSW::remove does not repair the graph, so rolling back is lossy.)
+    // Persist first, all chunks in one transaction: either every chunk is on
+    // disk or none is, and memory is only touched after COMMIT succeeds.
+    // (HNSW::remove does not repair the graph, so undoing memory is lossy.)
     if (storage)
     {
-        StoredDocument document{id, title, text, emb};
+        StorageManager::Transaction tx(*storage);
+        if (!tx.active())
+            return false;
 
-        if (!storage->saveDocument(document))
-            return -1;
+        for (size_t i = 0; i < chunks.size(); i++)
+        {
+            StoredDocument document{nextId + static_cast<int>(i), chunks[i].title,
+                                    chunks[i].text, chunks[i].emb};
+            if (!storage->saveDocument(document))
+                return false;   // ~Transaction rolls back
+        }
+
+        if (!tx.commit())
+            return false;
     }
 
-    nextId++;
+    dims = static_cast<int>(size);
 
-    dims = static_cast<int>(emb.size());
+    for (const auto &c : chunks)
+    {
+        const int id = nextId++;
+        store[id] = DocItem{id, c.title, c.text, c.emb, "", "", ""};
 
-    store[id] = DocItem{id, title, text, emb, "", "", ""};
+        VectorItem vi{id, c.title, "doc", c.emb};
+        hnsw.insert(vi, cosine);
+        bf.insert(vi);
 
-    VectorItem vi{id, title, "doc", emb};
+        ids.push_back(id);
+    }
 
-    hnsw.insert(vi, cosine);
-    bf.insert(vi);
-
-    return id;
+    return true;
 }
 
 std::vector<std::pair<float, DocItem>> DocumentDB::search(

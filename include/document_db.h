@@ -54,12 +54,23 @@ class DocumentDB {
 public:
     explicit DocumentDB(StorageManager* storage = nullptr);
 
-    // Insert one chunk with its pre-computed embedding
+    // Insert one chunk with its pre-computed embedding; returns its id, or -1.
     int insert(
         const std::string& title,
         const std::string& text,
         const std::vector<float>& emb
     );
+
+    struct NewChunk {
+        std::string title;
+        std::string text;
+        std::vector<float> emb;
+    };
+
+    // Inserts all chunks atomically (one SQLite transaction): on success `ids`
+    // holds their ids in order; on failure nothing is stored, in SQLite or in
+    // memory, and no id is used up.
+    bool insertBatch(const std::vector<NewChunk>& chunks, std::vector<int>& ids);
 
     // Semantic search — returns top-k most similar chunks
     std::vector<std::pair<float, DocItem>> search(

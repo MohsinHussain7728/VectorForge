@@ -9,6 +9,8 @@
 
 #include <sqlite3.h>
 
+#include <thread>
+
 // Run raw SQL on the DB file through a second connection (to corrupt or
 // break the schema underneath StorageManager).
 static void rawExec(const std::string& path, const std::string& sql) {
@@ -375,4 +377,176 @@ TEST(documentdb_accepts_new_dimension_after_all_deleted) {
 TEST(documentdb_empty_search_returns_nothing) {
     DocumentDB d;
     CHECK(d.search({1, 0}, 3).empty());
+}
+
+// ── Transactions and id safety (Task 5) ─────────────────────────────
+
+// Runs a single-value query through a second connection.
+static std::string rawQuery(const std::string& path, const std::string& sql) {
+    sqlite3* h = nullptr;
+    sqlite3_open(path.c_str(), &h);
+    sqlite3_stmt* st = nullptr;
+    std::string out = "<error>";
+    if (sqlite3_prepare_v2(h, sql.c_str(), -1, &st, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            const unsigned char* t = sqlite3_column_text(st, 0);
+            out = t ? reinterpret_cast<const char*>(t) : "";
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(h);
+    return out;
+}
+
+static int rawCount(const std::string& path, const char* table) {
+    return std::stoi(rawQuery(path, std::string("SELECT COUNT(*) FROM ") + table + ";"));
+}
+
+// Makes inserting the document chunk with id `id` fail inside SQLite.
+static void failDocumentInsertAt(const std::string& path, int id) {
+    rawExec(path, "CREATE TRIGGER fail_doc BEFORE INSERT ON documents WHEN NEW.id = " +
+                  std::to_string(id) + " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+}
+
+TEST(storage_uses_wal_journal) {
+    TempDb t;
+    CHECK_EQ(rawQuery(t.path, "PRAGMA journal_mode;"), std::string("wal"));
+}
+
+TEST(storage_save_never_overwrites_an_existing_id) {
+    TempDb t;
+    CHECK(t.storage.saveVector({1, "original", "c", {1, 2}}));
+    CHECK(!t.storage.saveVector({1, "intruder", "c", {3, 4}}));   // used to silently REPLACE
+    CHECK_EQ(t.storage.loadVectors()[0].metadata, std::string("original"));
+    CHECK(t.storage.saveDocument({1, "original", "x", {1}}));
+    CHECK(!t.storage.saveDocument({1, "intruder", "y", {2}}));
+    CHECK_EQ(t.storage.loadDocuments()[0].title, std::string("original"));
+}
+
+TEST(storage_max_ids_count_every_row) {
+    TempDb t;
+    CHECK_EQ(t.storage.maxVectorId(), 0);
+    CHECK_EQ(t.storage.maxDocumentId(), 0);
+    rawExec(t.path, "INSERT INTO vectors VALUES (9, 'bad', 'c', 'not,numbers');"
+                    "INSERT INTO documents VALUES (4, 'd', 't', '1,2');");
+    CHECK_EQ(t.storage.maxVectorId(), 9);
+    CHECK_EQ(t.storage.maxDocumentId(), 4);
+}
+
+TEST(transaction_commit_persists) {
+    TempDb t;
+    {
+        StorageManager::Transaction tx(t.storage);
+        CHECK(tx.active());
+        CHECK(t.storage.saveVector({1, "a", "c", {1}}));
+        CHECK(t.storage.saveVector({2, "b", "c", {2}}));
+        CHECK(tx.commit());
+        CHECK(!tx.active());
+        CHECK(!tx.commit());   // only once
+    }
+    t.reopen();
+    CHECK_EQ(t.storage.loadVectors().size(), 2u);
+}
+
+TEST(transaction_without_commit_rolls_back) {
+    TempDb t;
+    {
+        StorageManager::Transaction tx(t.storage);
+        CHECK(t.storage.saveVector({1, "a", "c", {1}}));
+    }   // destroyed without commit()
+    CHECK(t.storage.loadVectors().empty());
+    {
+        StorageManager::Transaction tx(t.storage);
+        CHECK(t.storage.saveVector({1, "a", "c", {1}}));
+        tx.rollback();
+        CHECK(!tx.commit());
+    }
+    CHECK(t.storage.loadVectors().empty());
+    CHECK(t.storage.saveVector({1, "a", "c", {1}}));   // connection usable afterwards
+}
+
+TEST(transaction_on_unopened_storage_is_inactive) {
+    StorageManager s;
+    StorageManager::Transaction tx(s);
+    CHECK(!tx.active());
+    CHECK(!tx.commit());
+}
+
+TEST(vectordb_new_ids_skip_rows_that_failed_to_load) {
+    TempDb t;
+    rawExec(t.path, "INSERT INTO vectors VALUES (5, 'corrupt', 'c', 'x,y');");
+    VectorDB db(16, &t.storage);
+    db.loadFromStorage();
+    CHECK_EQ(db.size(), 0u);
+    CHECK_EQ(db.insert("new", "c", emb16(0.1f), cosine), 6);   // not 1, and does not replace row 5
+    CHECK_EQ(rawQuery(t.path, "SELECT metadata FROM vectors WHERE id = 5;"), std::string("corrupt"));
+}
+
+TEST(documentdb_new_ids_skip_rows_that_failed_to_load) {
+    TempDb t;
+    rawExec(t.path, "INSERT INTO documents VALUES (1, 'A', 'a', '1,0,0'),"
+                    " (7, 'other model', 'b', '1,0,0,0,0');");   // skipped: wrong size
+    DocumentDB d(&t.storage);
+    d.loadFromStorage();
+    CHECK_EQ(d.size(), 1u);
+    CHECK_EQ(d.insert("C", "c", {0, 1, 0}), 8);
+    CHECK_EQ(rawCount(t.path, "documents"), 3);
+}
+
+TEST(documentdb_insertBatch_is_all_or_nothing) {
+    TempDb t;
+    DocumentDB d(&t.storage);
+    failDocumentInsertAt(t.path, 2);   // second of three chunks fails
+    std::vector<int> ids;
+    std::vector<DocumentDB::NewChunk> chunks{{"c1", "one", {1, 0}}, {"c2", "two", {0, 1}}, {"c3", "three", {1, 1}}};
+    CHECK(!d.insertBatch(chunks, ids));
+    CHECK(ids.empty());
+    CHECK_EQ(d.size(), 0u);                        // nothing in memory
+    CHECK_EQ(rawCount(t.path, "documents"), 0);    // chunk 1 was rolled back
+    CHECK(d.search({1, 0}, 5).empty());
+
+    rawExec(t.path, "DROP TRIGGER fail_doc;");
+    CHECK(d.insertBatch(chunks, ids));
+    CHECK((ids == std::vector<int>{1, 2, 3}));     // no ids burned by the failure
+    t.reopen();
+    DocumentDB restored(&t.storage);
+    restored.loadFromStorage();
+    CHECK_EQ(restored.size(), 3u);
+}
+
+TEST(documentdb_insertBatch_rejects_mixed_sizes_and_empty) {
+    TempDb t;
+    DocumentDB d(&t.storage);
+    std::vector<int> ids;
+    CHECK(!d.insertBatch({}, ids));
+    CHECK(!d.insertBatch({{"a", "a", {1, 0}}, {"b", "b", {1, 0, 0}}}, ids));
+    CHECK_EQ(rawCount(t.path, "documents"), 0);
+    CHECK_EQ(d.size(), 0u);
+}
+
+TEST(concurrent_rollbacks_never_take_other_writes_with_them) {
+    // DocumentDB and VectorDB share one SQLite connection. Without the shared
+    // storage lock, a vector saved while a document transaction is open joins
+    // that transaction and is rolled back with it, while staying in memory.
+    TempDb t;
+    VectorDB vdb(16, &t.storage);
+    DocumentDB ddb(&t.storage);
+    rawExec(t.path, "CREATE TRIGGER fail_doc BEFORE INSERT ON documents WHEN NEW.text = 'fail'"
+                    " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+    const int N = 300;
+    std::thread docs([&] {
+        std::vector<int> ids;
+        for (int i = 0; i < N; i++)   // first chunk is written, second fails -> rollback
+            ddb.insertBatch({{"ok", "ok", {1, 0}}, {"bad", "fail", {0, 1}}}, ids);
+    });
+    std::thread vecs([&] {
+        for (int i = 0; i < N; i++)
+            vdb.insert("v" + std::to_string(i), "c", emb16(0.001f * i), cosine);
+    });
+    docs.join();
+    vecs.join();
+    CHECK_EQ(vdb.size(), (size_t)N);
+    CHECK_EQ(rawCount(t.path, "vectors"), N);      // every vector in memory is also on disk
+    CHECK_EQ(rawCount(t.path, "documents"), 0);
+    CHECK_EQ(ddb.size(), 0u);
 }

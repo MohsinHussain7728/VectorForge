@@ -2,6 +2,8 @@
 
 #include "logger.h"
 
+#include <algorithm>
+
 VectorDB::VectorDB(int d, StorageManager* storage)
     : kdt(d),
       hnsw(16,200),
@@ -41,6 +43,9 @@ void VectorDB::loadFromStorage()
         if (v.id >= nextId)
             nextId = v.id + 1;
     }
+
+    // Rows skipped above still own their ids: never hand those out again.
+    nextId = std::max(nextId, storage->maxVectorId() + 1);
 }
 
 
