@@ -24,6 +24,9 @@ bool configureFromEnv();
 
 void write(LogLevel level, const char* component, const std::string& message);
 
+// Current UTC time as ISO-8601 with milliseconds, e.g. 2026-12-17T10:15:03.123Z
+std::string utcNow();
+
 // Redirects output (default std::cerr; nullptr restores it). Thread-safe,
 // so tests can capture lines written by server threads.
 void setSink(std::ostream* out);

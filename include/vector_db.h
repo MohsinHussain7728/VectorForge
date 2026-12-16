@@ -34,6 +34,17 @@ public:
     int insert(const std::string &meta, const std::string &cat,
             const std::vector<float> &emb, DistFn dist);
 
+    struct NewVector
+    {
+        std::string meta, cat;
+        std::vector<float> emb;
+    };
+
+    // Inserts all vectors atomically (one SQLite transaction): on success
+    // `ids` holds their ids in order; on failure (a wrong-sized vector, an
+    // empty batch or a SQLite error) nothing is stored and no id is used up.
+    bool insertBatch(const std::vector<NewVector> &items, std::vector<int> &ids, DistFn dist);
+
     // false if the id does not exist or SQLite failed; use contains() to tell them apart.
     bool remove(int id);
 
@@ -64,6 +75,7 @@ public:
 
     BenchOut benchmark(const std::vector<float> &q, int k, const std::string &metric);
 
+    // Ordered by id.
     std::vector<VectorItem> all();
 
     HNSW::GraphInfo hnswInfo();

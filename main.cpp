@@ -123,7 +123,10 @@ int main() {
     bool ollamaUp = ollama.isAvailable();
     LOG_INFO("Main", "=== VectorForge === http://localhost:8080");
     LOG_INFO("Main", "restored " << db.size() << " vectors (" << DIMS << " dims) and "
-                     << docDB.size() << " document chunks | HNSW + KD-Tree + BruteForce");
+                     << docDB.documentCount() << " documents (" << docDB.size()
+                     << " chunks) | HNSW + KD-Tree + BruteForce");
+    ChunkConfig chunking = chunkConfigFromEnv();
+    LOG_INFO("Main", "chunking: " << chunking.words << " words, " << chunking.overlap << " overlap");
     if (ollamaUp)
         LOG_INFO("Main", "Ollama ONLINE | embed model: " << ollama.embedModel
                          << " | gen model: " << ollama.genModel);
@@ -137,7 +140,8 @@ int main() {
     registerDocumentRoutes(
     svr,
     docDB,
-    ollama
+    ollama,
+    chunking
     );
 
     registerServerRoutes(
@@ -145,7 +149,8 @@ int main() {
     db,
     docDB,
     ollama,
-    DIMS
+    DIMS,
+    &storage
 );
 
     // ── DEMO VECTOR ENDPOINTS ─────────────────────────────────────────

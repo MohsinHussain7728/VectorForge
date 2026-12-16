@@ -770,7 +770,8 @@ You should see something similar to:
 ```text
 2026-12-17T10:15:03.101Z INFO  [Storage] database opened: data/vectorforge.db (journal: wal)
 2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
-2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 11 document chunks | HNSW + KD-Tree + BruteForce
+2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 9 documents (11 chunks) | HNSW + KD-Tree + BruteForce
+2026-12-17T10:15:03.164Z INFO  [Main] chunking: 250 words, 30 overlap
 2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
 ```
 
@@ -905,7 +906,7 @@ Operating Systems Notes
 
 6. The chunks are inserted into DocumentDB.
 
-Current chunking configuration:
+Default chunking configuration (configurable, see [Chunk Size and Overlap](#chunk-size-and-overlap)):
 
 ```text
 Chunk size  = 250 words
@@ -998,6 +999,21 @@ CREATE TABLE vectors (
     metadata TEXT,
     category TEXT,
     embedding TEXT
+);
+
+-- one row per document chunk
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL,      -- chunk title, e.g. "Cells [2/3]"
+    chunk_text TEXT NOT NULL,
+    embedding TEXT NOT NULL,
+    doc_id INTEGER,              -- metadata columns (Sprint 4); added to
+    doc_title TEXT,              -- older databases automatically on startup
+    chunk_index INTEGER,
+    chunk_count INTEGER,
+    source_type TEXT,
+    original_file TEXT,
+    created_at TEXT
 );
 ```
 
@@ -1120,8 +1136,10 @@ http://localhost:8080
 |---|---|---|
 | `GET` | `/search?v=f1,f2,...&k=5&metric=cosine&algo=hnsw` | K-NN vector search |
 | `POST` | `/insert` | Insert a vector |
+| `POST` | `/bulk-insert` | Insert up to 1000 vectors at once: `{"items":[{...}, ...]}`, all or nothing |
 | `DELETE` | `/delete/:id` | Delete a vector by ID |
-| `GET` | `/items` | List all vectors |
+| `GET` | `/items?offset=0&limit=100` | List vectors, ordered by id (paging optional) |
+| `GET` | `/items/count` | `{"count": n}` |
 | `GET` | `/benchmark?v=...&k=5&metric=cosine` | Compare all three algorithms |
 | `GET` | `/hnsw-info` | HNSW graph structure and layer statistics |
 | `GET` | `/stats` | Database statistics |
@@ -1132,12 +1150,88 @@ http://localhost:8080
 
 | Method | Endpoint | Body | Description |
 |---|---|---|---|
-| `POST` | `/doc/insert` | `{"title":"...","text":"..."}` | Embed and store document |
-| `GET` | `/doc/list` | — | List stored document chunks |
-| `DELETE` | `/doc/delete/:id` | — | Delete document chunk |
+| `POST` | `/doc/insert` | `{"title":"...","text":"..."}` + optional fields below | Chunk, embed and store a document |
+| `GET` | `/doc/list?offset=0&limit=100` | — | List stored chunks with their metadata, ordered by id (paging optional) |
+| `GET` | `/doc/documents?offset=0&limit=50` | — | List whole documents (one entry per document) |
+| `GET` | `/doc/count` | — | `{"documents": n, "chunks": m}` |
+| `DELETE` | `/doc/delete/:id` | — | Delete one chunk |
+| `POST` | `/doc/bulk-delete` | `{"ids":[chunk ids], "docIds":[document ids]}` | Delete many chunks/documents, all or nothing |
 | `POST` | `/doc/search` | `{"question":"...","k":3}` | Semantic document search |
 | `POST` | `/doc/ask` | `{"question":"...","k":3}` | RAG: retrieve + generate |
 | `GET` | `/status` | — | Ollama status and model information |
+
+### Documents and Metadata
+
+`/doc/insert` splits the text into chunks and stores them as **one document**. Its `docId` is the id of its first chunk, and each chunk records:
+
+| Field | Meaning |
+|---|---|
+| `docId`, `docTitle` | The document the chunk belongs to |
+| `chunk`, `chunks` | Position, e.g. chunk `2` of `3` (the chunk `title` stays `"Title [2/3]"`) |
+| `sourceType` | Optional on insert, e.g. `"md"`, `"pdf"`; default `"text"` |
+| `originalFile` | Optional on insert: the uploaded file name |
+| `createdAt` | UTC insert time (`null` for documents stored before Sprint 4) |
+
+Optional `/doc/insert` fields:
+
+```json
+{"title": "Cells", "text": "...", "sourceType": "md", "originalFile": "cells.md",
+ "chunkWords": 120, "overlapWords": 20}
+```
+
+The response adds `docId`, `chunkWords` and `overlapWords` to `ids`, `chunks` and `dims`. `/doc/list`, `/doc/search` and `/doc/ask` include the metadata (`docId`, `docTitle`, ...) with each chunk.
+
+Databases created before these fields existed are migrated automatically on startup. Old chunks get their document worked out from their `"Title [i/n]"` names.
+
+### Chunk Size and Overlap
+
+Text is split into windows of `chunkWords` words, each starting `chunkWords - overlapWords` words after the previous one.
+
+- Server defaults: `250` / `30`, or the `VF_CHUNK_WORDS` / `VF_CHUNK_OVERLAP` environment variables (invalid values are logged and ignored).
+- Per request: `chunkWords` and `overlapWords` in the `/doc/insert` body.
+- Limits: `chunkWords` 10–1000; `overlapWords` 0 to half of `chunkWords`.
+
+```powershell
+$env:VF_CHUNK_WORDS = "120"; $env:VF_CHUNK_OVERLAP = "20"
+.\db.exe
+```
+
+### Bulk Operations
+
+Both bulk endpoints are **all or nothing**, in one SQLite transaction:
+
+- `POST /bulk-insert` checks every item first. One bad item gives `400` naming it (`"items[3]: need 16D embedding, got 2D; nothing was stored"`).
+- `POST /doc/bulk-delete` answers `404` if any id does not exist, lists them, and deletes nothing:
+
+```json
+{"error": "some ids do not exist; nothing was deleted", "code": "not_found",
+ "missingIds": [42], "missingDocIds": []}
+```
+
+On success it returns `{"deleted": [chunk ids], "count": n}`. Each bulk request takes at most 1000 items or ids.
+
+### Pagination
+
+`/items` and `/doc/list` accept `offset` (≥ 0) and `limit` (1–1000). Without them they return everything, as before. They still return a plain JSON array, with the total in the `X-Total-Count` header. `/doc/documents` returns `{"documents": [...], "total", "offset", "limit"}` (default `limit` 50).
+
+### Health Checks
+
+| Endpoint | `200` | `503` |
+|---|---|---|
+| `GET /health` | Database usable (`status` is `ok`, or `degraded` if Ollama has a problem) | Database unusable |
+| `GET /health/db` | Both tables can be queried | Database closed, or a table is missing/unreadable |
+| `GET /health/ollama` | Ollama reachable and both models installed | Unreachable (`unavailable`) or a model missing (`degraded`, see `missingModels`) |
+
+```json
+{"status":"ok",
+ "database":{"ok":true,"journalMode":"wal","vectorRows":21,"documentRows":30},
+ "ollama":{"ok":true,"reachable":true,"latencyMs":15,
+           "embedModel":{"name":"nomic-embed-text","installed":true},
+           "genModel":{"name":"llama3.2","installed":true},"missingModels":[]},
+ "vectors":21,"documents":30,"documentChunks":30}
+```
+
+A model counts as installed under its plain name or `:latest` (`llama3.2:1b` does not count as `llama3.2`). Health responses are reports, not errors, so they do not use the `{"error","code"}` shape.
 
 ---
 
@@ -1145,7 +1239,7 @@ http://localhost:8080
 
 Every endpoint returns JSON (`Content-Type: application/json`).
 
-**Success** returns HTTP `200` with a JSON object. The two list endpoints, `/items` and `/doc/list`, return a JSON array.
+**Success** returns HTTP `200` with a JSON object. The two list endpoints, `/items` and `/doc/list`, return a JSON array. Health endpoints use `200`/`503` with a health report (see Health Checks).
 
 **Errors** always have the same shape, with the matching HTTP status:
 
@@ -1159,7 +1253,7 @@ Every endpoint returns JSON (`Content-Type: application/json`).
 |---|---|---|
 | `400` | `invalid_json` | Body is not valid JSON, or not a JSON object |
 | `400` | `invalid_argument` | Missing field, wrong type (e.g. `"k":"3"`), value out of range, wrong vector size |
-| `404` | `not_found` | Id does not exist, or unknown route |
+| `404` | `not_found` | Id does not exist, or unknown route (bulk delete also lists `missingIds` / `missingDocIds`) |
 | `409` | `dimension_mismatch` | Embedding size differs from the stored documents (embedding model was changed) |
 | `500` | `storage_error` | SQLite failed; memory and disk are left unchanged |
 | `500` | `internal_error` | Unexpected server error (also logged) |
@@ -1177,6 +1271,10 @@ Every endpoint returns JSON (`Content-Type: application/json`).
 | `metric` | `cosine` (default), `euclidean` or `manhattan` |
 | `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
 | `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
+| `chunkWords` / `overlapWords` | Integers: 10–1000 / 0 to half of `chunkWords` |
+| `sourceType` / `originalFile` | Strings: 1–32 characters / at most 255 bytes |
+| `offset` / `limit` | Integers: ≥ 0 / 1–1000 |
+| `items` (bulk insert), `ids` + `docIds` (bulk delete) | 1 to 1000 entries |
 
 ---
 

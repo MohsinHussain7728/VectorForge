@@ -6,6 +6,21 @@
 #include <algorithm>
 
 static const int kMaxDocK = 50;
+static const int kMaxBulkDelete = 1000;
+static const size_t kMaxSourceTypeLen = 32;
+static const size_t kMaxFileNameLen = 255;
+
+// Metadata of a chunk as returned by the list/search endpoints.
+static Json chunkMeta(const DocItem &d)
+{
+    return {{"docId", d.docId},
+            {"docTitle", d.docTitle},
+            {"chunk", d.chunkIndex},
+            {"chunks", d.chunkCount},
+            {"sourceType", d.sourceType},
+            {"originalFile", d.originalFile},
+            {"createdAt", d.createdAt.empty() ? Json(nullptr) : Json(d.createdAt)}};
+}
 
 // If stored documents use a different embedding size than `embDims` (the
 // embedding model was changed), answer 409 and return true.
@@ -58,11 +73,16 @@ static bool embedOrFail(OllamaClient &ollama, const std::string &text, std::vect
 void registerDocumentRoutes(
     httplib::Server &svr,
     DocumentDB &docDB,
-    OllamaClient &ollama)
+    OllamaClient &ollama,
+    const ChunkConfig &chunkDefaults)
 {
-    // POST /doc/insert  {"title":"...","text":"..."}
+    // Copied: the handlers outlive this call (chunkDefaults may be a temporary).
+    const ChunkConfig defaults = chunkDefaults;
+
+    // POST /doc/insert  {"title":"...","text":"...",
+    //                    optional: "sourceType","originalFile","chunkWords","overlapWords"}
     // Chunks the text, embeds each chunk via Ollama, stores in DocumentDB
-    svr.Post("/doc/insert", [&](const httplib::Request &req, httplib::Response &res)
+    svr.Post("/doc/insert", [&, defaults](const httplib::Request &req, httplib::Response &res)
              {
         cors(res);
         Json body;
@@ -75,7 +95,37 @@ void registerDocumentRoutes(
             return;
         }
 
-        auto chunks = chunkText(text, 250, 30);
+        DocumentDB::DocMeta meta;
+        meta.title = title;
+        auto st = getString(body, "sourceType", meta.sourceType);
+        if (st == FieldStatus::Invalid ||
+            (st == FieldStatus::Ok && (meta.sourceType.empty() || meta.sourceType.size() > kMaxSourceTypeLen))) {
+            sendError(res, 400, err::InvalidArgument,
+                      "\"sourceType\" must be a string of 1 to " + std::to_string(kMaxSourceTypeLen) + " characters");
+            return;
+        }
+        if (st == FieldStatus::Missing)
+            meta.sourceType = "text";
+        if (getString(body, "originalFile", meta.originalFile) == FieldStatus::Invalid ||
+            meta.originalFile.size() > kMaxFileNameLen) {
+            sendError(res, 400, err::InvalidArgument,
+                      "\"originalFile\" must be a string of at most " + std::to_string(kMaxFileNameLen) + " bytes");
+            return;
+        }
+
+        ChunkConfig cfg = defaults;
+        std::string why;
+        if (getInt(body, "chunkWords", cfg.words) == FieldStatus::Invalid ||
+            getInt(body, "overlapWords", cfg.overlap) == FieldStatus::Invalid) {
+            sendError(res, 400, err::InvalidArgument, "\"chunkWords\" and \"overlapWords\" must be integers");
+            return;
+        }
+        if (!validateChunkConfig(cfg, &why)) {
+            sendError(res, 400, err::InvalidArgument, why);
+            return;
+        }
+
+        auto chunks = chunkText(text, cfg.words, cfg.overlap);
         if (chunks.empty()) {   // whitespace-only text: nothing to embed
             sendError(res, 400, err::InvalidArgument, "\"text\" contains no words");
             return;
@@ -111,7 +161,7 @@ void registerDocumentRoutes(
 
         // All chunks in one transaction: a storage failure stores none of them.
         std::vector<int> ids;
-        if (!docDB.insertBatch(batch, ids)) {
+        if (!docDB.insertBatch(batch, ids, meta)) {
             sendError(res, 500, err::StorageError,
                       "failed to persist document; none of its " + std::to_string(chunks.size()) +
                       " chunk(s) were stored");
@@ -119,8 +169,79 @@ void registerDocumentRoutes(
         }
 
         sendJson(res, {{"ids", ids},
+                       {"docId", ids[0]},
                        {"chunks", chunks.size()},
-                       {"dims", docDB.getDims()}}); });
+                       {"dims", docDB.getDims()},
+                       {"chunkWords", cfg.words},
+                       {"overlapWords", cfg.overlap}}); });
+
+    // POST /doc/bulk-delete {"ids":[chunk ids], "docIds":[document ids]}
+    // Removes the chunks plus every chunk of the documents, all or nothing:
+    // if any id does not exist, 404 and nothing is deleted.
+    svr.Post("/doc/bulk-delete", [&](const httplib::Request &req, httplib::Response &res)
+             {
+        cors(res);
+        Json body;
+        if (!parseJsonBody(req, res, body))
+            return;
+        std::vector<int> ids, docIds;
+        auto si = getIntArray(body, "ids", ids);
+        auto sd = getIntArray(body, "docIds", docIds);
+        if (si == FieldStatus::Invalid || sd == FieldStatus::Invalid ||
+            ids.size() + docIds.size() == 0 || ids.size() + docIds.size() > (size_t)kMaxBulkDelete) {
+            sendError(res, 400, err::InvalidArgument,
+                      "need \"ids\" and/or \"docIds\": arrays of integers, 1 to " +
+                      std::to_string(kMaxBulkDelete) + " in total");
+            return;
+        }
+
+        auto report = docDB.removeBatch(ids, docIds);
+        if (!report.missingIds.empty() || !report.missingDocIds.empty()) {
+            sendJson(res, {{"error", "some ids do not exist; nothing was deleted"},
+                           {"code", err::NotFound},
+                           {"missingIds", report.missingIds},
+                           {"missingDocIds", report.missingDocIds}},
+                     404);
+            return;
+        }
+        if (report.storageFailed) {
+            sendError(res, 500, err::StorageError, "failed to delete from storage; nothing was deleted");
+            return;
+        }
+        sendJson(res, {{"deleted", report.removed}, {"count", report.removed.size()}}); });
+
+    // GET /doc/count
+    svr.Get("/doc/count", [&](const httplib::Request &, httplib::Response &res)
+            {
+        cors(res);
+        sendJson(res, {{"documents", docDB.documentCount()}, {"chunks", docDB.size()}}); });
+
+    // GET /doc/documents?offset=0&limit=50  -> one entry per document
+    svr.Get("/doc/documents", [&](const httplib::Request &req, httplib::Response &res)
+            {
+        cors(res);
+        Page page;
+        if (!parsePage(req, res, page, 50))
+            return;
+        auto docs = docDB.documents();
+        size_t begin = std::min(docs.size(), (size_t)page.offset);
+        size_t end = std::min(docs.size(), begin + (size_t)page.limit);
+
+        Json out = Json::array();
+        for (size_t i = begin; i < end; i++) {
+            const auto &d = docs[i];
+            out.push_back({{"docId", d.docId},
+                           {"title", d.title},
+                           {"sourceType", d.sourceType},
+                           {"originalFile", d.originalFile},
+                           {"createdAt", d.createdAt.empty() ? Json(nullptr) : Json(d.createdAt)},
+                           {"chunks", d.chunkCount},
+                           {"chunkIds", d.chunkIds}});
+        }
+        sendJson(res, {{"documents", out},
+                       {"total", docs.size()},
+                       {"offset", page.offset},
+                       {"limit", page.limit}}); });
 
     // DELETE /doc/delete/123
     svr.Delete(R"(/doc/delete/(\d+))", [&](const httplib::Request &req, httplib::Response &res)
@@ -142,19 +263,31 @@ void registerDocumentRoutes(
         }
         sendJson(res, {{"ok", true}}); });
 
-    // GET /doc/list  (legacy: bare array)
-    svr.Get("/doc/list", [&](const httplib::Request &, httplib::Response &res)
+    // GET /doc/list?offset=0&limit=100  (legacy: bare array of chunks, ordered
+    // by id; without offset/limit returns everything; total in X-Total-Count)
+    svr.Get("/doc/list", [&](const httplib::Request &req, httplib::Response &res)
             {
         cors(res);
+        Page page;
+        if (!parsePage(req, res, page))
+            return;
+        auto all = docDB.all();
+        size_t begin = std::min(all.size(), (size_t)page.offset);
+        size_t end = page.limit ? std::min(all.size(), begin + (size_t)page.limit) : all.size();
+
         Json docs = Json::array();
-        for (auto &d : docDB.all()) {
+        for (size_t i = begin; i < end; i++) {
+            const auto &d = all[i];
             std::string preview = utf8Truncate(d.text, 120);
             if (preview.size() < d.text.size()) preview += "…";
-            docs.push_back({{"id", d.id},
-                            {"title", d.title},
-                            {"preview", preview},
-                            {"words", (int)std::count(d.text.begin(), d.text.end(), ' ') + 1}});
+            Json item = {{"id", d.id},
+                         {"title", d.title},
+                         {"preview", preview},
+                         {"words", (int)std::count(d.text.begin(), d.text.end(), ' ') + 1}};
+            item.update(chunkMeta(d));
+            docs.push_back(std::move(item));
         }
+        res.set_header("X-Total-Count", std::to_string(all.size()));
         sendJson(res, docs); });
 
     // POST /doc/search {"question":"...","k":3}
@@ -177,7 +310,9 @@ void registerDocumentRoutes(
         for (auto &[dist, doc] : docDB.search(qEmb, k))
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
-                                {"distance", roundTo(dist, 4)}});
+                                {"distance", roundTo(dist, 4)},
+                                {"docId", doc.docId},
+                                {"docTitle", doc.docTitle}});
         sendJson(res, {{"contexts", contexts}}); });
 
     // POST /doc/ask  {"question":"...","k":3}
@@ -229,7 +364,9 @@ void registerDocumentRoutes(
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
                                 {"text", doc.text},
-                                {"distance", roundTo(dist, 4)}});
+                                {"distance", roundTo(dist, 4)},
+                                {"docId", doc.docId},
+                                {"docTitle", doc.docTitle}});
         sendJson(res, {{"answer", answer},
                        {"model", ollama.genModel},
                        {"contexts", contexts},

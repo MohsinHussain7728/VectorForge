@@ -36,6 +36,7 @@ struct MockOllama {
     std::atomic<bool> generateFails{false};
     std::mutex mu;
     std::string lastBody;
+    std::string tagsBody = "{\"models\":[]}";   // what /api/tags answers
     httplib::Server svr;
     std::thread th;
     int port = 0;
@@ -51,8 +52,9 @@ struct MockOllama {
     }
 
     MockOllama() {
-        svr.Get("/api/tags", [](const httplib::Request&, httplib::Response& res) {
-            res.set_content("{\"models\":[]}", "application/json");
+        svr.Get("/api/tags", [this](const httplib::Request&, httplib::Response& res) {
+            std::lock_guard<std::mutex> lk(mu);
+            res.set_content(tagsBody, "application/json");
         });
         svr.Post("/api/embeddings", [this](const httplib::Request& req, httplib::Response& res) {
             int n = ++calls;
@@ -104,7 +106,7 @@ struct App {
         ollama = std::make_unique<OllamaClient>("127.0.0.1", ollamaPort ? ollamaPort : mock.port);
         registerDemoRoutes(svr, *db, DIMS);
         registerDocumentRoutes(svr, *docDB, *ollama);
-        registerServerRoutes(svr, *db, *docDB, *ollama, DIMS);
+        registerServerRoutes(svr, *db, *docDB, *ollama, DIMS, &storage);
         port = svr.bind_to_any_port("127.0.0.1");
         th = std::thread([this] { svr.listen_after_bind(); });
         svr.wait_until_ready();
@@ -622,4 +624,252 @@ TEST(api_doc_insert_storage_failure_stores_no_chunks) {
     auto ok = app.post("/doc/insert", body);
     CHECK(ok && ok->status == 200);
     CHECK(has(ok, "\"ids\":[1,2,3]"));
+}
+
+// ── Task 6: metadata, chunking, bulk operations, pagination, health ─
+
+static std::string repeatWords(int n) {
+    std::string s;
+    for (int i = 0; i < n; i++) s += "word ";
+    return s;
+}
+
+static Json body(const httplib::Result& r) {
+    if (!r) throw vt::Failure{"no response"};
+    return Json::parse(r->body);
+}
+
+static void rawSql(const std::string& path, const char* sql) {
+    sqlite3* h = nullptr;
+    sqlite3_open(path.c_str(), &h);
+    int rc = sqlite3_exec(h, sql, nullptr, nullptr, nullptr);
+    sqlite3_close(h);
+    if (rc != SQLITE_OK) throw vt::Failure{std::string("rawSql failed: ") + sql};
+}
+
+TEST(api_doc_insert_custom_chunking) {
+    App app;
+    auto r = app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"" + repeatWords(60) +
+                                     "\",\"chunkWords\":20,\"overlapWords\":5}");
+    CHECK_EQ(r->status, 200);
+    Json j = body(r);   // step 15: chunks start at words 0, 15, 30, 45
+    CHECK_EQ(j["chunks"].get<int>(), 4);
+    CHECK_EQ(j["docId"].get<int>(), 1);
+    CHECK_EQ(j["chunkWords"].get<int>(), 20);
+    CHECK_EQ(j["overlapWords"].get<int>(), 5);
+    CHECK_EQ(dumpJson(j["ids"]), std::string("[1,2,3,4]"));
+
+    auto d = body(app.post("/doc/insert", "{\"title\":\"U\",\"text\":\"" + repeatWords(600) + "\"}"));
+    CHECK_EQ(d["chunks"].get<int>(), 3);           // server defaults 250/30
+    CHECK_EQ(d["chunkWords"].get<int>(), 250);
+
+    const std::string base = "{\"title\":\"T\",\"text\":\"some words here\"";
+    checkError(app.post("/doc/insert", base + ",\"chunkWords\":5}"), 400, "invalid_argument", "chunk too small");
+    checkError(app.post("/doc/insert", base + ",\"chunkWords\":1001}"), 400, "invalid_argument", "chunk too big");
+    checkError(app.post("/doc/insert", base + ",\"chunkWords\":20,\"overlapWords\":11}"), 400, "invalid_argument", "overlap");
+    checkError(app.post("/doc/insert", base + ",\"chunkWords\":\"20\"}"), 400, "invalid_argument", "string size");
+    checkError(app.post("/doc/insert", base + ",\"overlapWords\":-1}"), 400, "invalid_argument", "negative overlap");
+    checkError(app.post("/doc/insert", base + ",\"sourceType\":\"\"}"), 400, "invalid_argument", "empty sourceType");
+    checkError(app.post("/doc/insert", base + ",\"sourceType\":7}"), 400, "invalid_argument", "numeric sourceType");
+    checkError(app.post("/doc/insert", base + ",\"originalFile\":\"" + std::string(256, 'f') + "\"}"),
+               400, "invalid_argument", "long originalFile");
+    CHECK_EQ(app.docDB->size(), 7u);   // the rejected requests stored nothing
+}
+
+TEST(api_doc_metadata_in_list_documents_and_search) {
+    App app;
+    CHECK_EQ(app.post("/doc/insert", "{\"title\":\"Notes\",\"text\":\"" + repeatWords(30) +
+                                     "\",\"chunkWords\":20,\"overlapWords\":0,"
+                                     "\"sourceType\":\"md\",\"originalFile\":\"notes.md\"}")->status, 200);
+    CHECK_EQ(app.post("/doc/insert", "{\"title\":\"Plain\",\"text\":\"zebra quartz\"}")->status, 200);
+
+    auto list = app.get("/doc/list");
+    Json l = body(list);
+    CHECK_EQ(l.size(), 3u);
+    CHECK_EQ(l[1]["id"].get<int>(), 2);
+    CHECK_EQ(l[1]["title"].get<std::string>(), std::string("Notes [2/2]"));   // legacy fields unchanged
+    CHECK_EQ(l[1]["docId"].get<int>(), 1);
+    CHECK_EQ(l[1]["docTitle"].get<std::string>(), std::string("Notes"));
+    CHECK_EQ(l[1]["chunk"].get<int>(), 2);
+    CHECK_EQ(l[1]["chunks"].get<int>(), 2);
+    CHECK_EQ(l[1]["sourceType"].get<std::string>(), std::string("md"));
+    CHECK_EQ(l[1]["originalFile"].get<std::string>(), std::string("notes.md"));
+    CHECK(l[1]["createdAt"].is_string());
+    CHECK_EQ(l[2]["sourceType"].get<std::string>(), std::string("text"));
+
+    Json docs = body(app.get("/doc/documents"));
+    CHECK_EQ(docs["total"].get<int>(), 2);
+    CHECK_EQ(docs["limit"].get<int>(), 50);
+    CHECK_EQ(docs["documents"][0]["title"].get<std::string>(), std::string("Notes"));
+    CHECK_EQ(dumpJson(docs["documents"][0]["chunkIds"]), std::string("[1,2]"));
+    CHECK_EQ(docs["documents"][1]["docId"].get<int>(), 3);
+
+    Json s = body(app.post("/doc/search", "{\"question\":\"zebra quartz\",\"k\":1}"));
+    CHECK_EQ(s["contexts"][0]["docId"].get<int>(), 3);
+    CHECK_EQ(s["contexts"][0]["docTitle"].get<std::string>(), std::string("Plain"));
+    Json a = body(app.post("/doc/ask", "{\"question\":\"zebra quartz\",\"k\":1}"));
+    CHECK_EQ(a["contexts"][0]["docId"].get<int>(), 3);
+}
+
+TEST(api_counts) {
+    App app;
+    CHECK_EQ(body(app.get("/items/count"))["count"].get<int>(), 0);
+    CHECK_EQ(dumpJson(body(app.get("/doc/count"))), std::string("{\"documents\":0,\"chunks\":0}"));
+    app.post("/insert", insertBody("a", 0.1f));
+    app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"" + repeatWords(30) + "\",\"chunkWords\":20,\"overlapWords\":0}");
+    app.post("/doc/insert", "{\"title\":\"U\",\"text\":\"short\"}");
+    CHECK_EQ(body(app.get("/items/count"))["count"].get<int>(), 1);
+    CHECK_EQ(dumpJson(body(app.get("/doc/count"))), std::string("{\"documents\":2,\"chunks\":3}"));
+}
+
+TEST(api_pagination) {
+    App app;
+    std::string items;
+    for (int i = 0; i < 5; i++) items += std::string(i ? "," : "") + insertBody("m" + std::to_string(i), 0.1f * i);
+    CHECK_EQ(app.post("/bulk-insert", "{\"items\":[" + items + "]}")->status, 200);
+
+    auto all = app.get("/items");
+    CHECK_EQ(body(all).size(), 5u);   // no parameters: everything, as before
+    CHECK_EQ(all->get_header_value("X-Total-Count"), std::string("5"));
+    CHECK(all->get_header_value("Access-Control-Expose-Headers").find("X-Total-Count") != std::string::npos);
+
+    auto page = app.get("/items?offset=1&limit=2");
+    Json p = body(page);
+    CHECK_EQ(p.size(), 2u);
+    CHECK_EQ(p[0]["id"].get<int>(), 2);
+    CHECK_EQ(p[1]["id"].get<int>(), 3);
+    CHECK_EQ(page->get_header_value("X-Total-Count"), std::string("5"));
+    CHECK_EQ(body(app.get("/items?offset=4"))[0]["id"].get<int>(), 5);
+    CHECK_EQ(body(app.get("/items?offset=99")).size(), 0u);
+    CHECK_EQ(body(app.get("/items?limit=1"))[0]["id"].get<int>(), 1);
+
+    for (const char* q : {"limit=0", "limit=1001", "limit=x", "offset=-1", "offset=1.5", "limit="})
+        checkError(app.get(std::string("/items?") + q), 400, "invalid_argument", q);
+
+    for (int i = 0; i < 3; i++)
+        app.post("/doc/insert", "{\"title\":\"D" + std::to_string(i) + "\",\"text\":\"text\"}");
+    Json dl = body(app.get("/doc/list?offset=2&limit=5"));
+    CHECK_EQ(dl.size(), 1u);
+    CHECK_EQ(dl[0]["title"].get<std::string>(), std::string("D2"));
+    Json dd = body(app.get("/doc/documents?offset=1&limit=1"));
+    CHECK_EQ(dd["documents"].size(), 1u);
+    CHECK_EQ(dd["documents"][0]["title"].get<std::string>(), std::string("D1"));
+    CHECK_EQ(dd["total"].get<int>(), 3);
+    checkError(app.get("/doc/documents?limit=0"), 400, "invalid_argument", "doc limit 0");
+    checkError(app.get("/doc/list?offset=a"), 400, "invalid_argument", "doc offset a");
+}
+
+TEST(api_bulk_insert) {
+    App app;
+    auto r = app.post("/bulk-insert", "{\"items\":[" + insertBody("a", 0.1f) + "," + insertBody("b", 0.2f) + "]}");
+    CHECK_EQ(r->status, 200);
+    CHECK_EQ(dumpJson(body(r)), std::string("{\"ids\":[1,2],\"count\":2}"));
+    CHECK(has(app.get("/search?v=" + vec16(0.2f) + "&k=1&metric=euclidean&algo=kdtree"), "\"metadata\":\"b\""));
+
+    auto bad = app.post("/bulk-insert", "{\"items\":[" + insertBody("c", 0.3f) +
+                                       ",{\"metadata\":\"d\",\"embedding\":[1,2]}]}");
+    checkError(bad, 400, "invalid_argument", "bad item");
+    CHECK(has(bad, "items[1]: need 16D embedding, got 2D; nothing was stored"));
+    checkError(app.post("/bulk-insert", "{\"items\":[" + insertBody("c", 0.3f) + ",5]}"), 400, "invalid_argument", "non-object item");
+    CHECK(has(app.post("/bulk-insert", "{\"items\":[{\"embedding\":[]}]}"), "items[0]: \\\"metadata\\\""));
+    checkError(app.post("/bulk-insert", "{\"items\":[]}"), 400, "invalid_argument", "empty");
+    checkError(app.post("/bulk-insert", "{\"items\":{}}"), 400, "invalid_argument", "object");
+    checkError(app.post("/bulk-insert", "{}"), 400, "invalid_argument", "missing");
+    std::string many;
+    for (int i = 0; i < 1001; i++) many += std::string(i ? "," : "") + insertBody("x", 0.0f);
+    checkError(app.post("/bulk-insert", "{\"items\":[" + many + "]}"), 400, "invalid_argument", "too many");
+    CHECK_EQ(body(app.get("/items/count"))["count"].get<int>(), 2);
+
+    rawSql(app.dbPath, "CREATE TRIGGER fail_vec BEFORE INSERT ON vectors WHEN NEW.id = 4"
+                       " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+    auto fail = app.post("/bulk-insert", "{\"items\":[" + insertBody("c", 0.3f) + "," + insertBody("d", 0.4f) + "]}");
+    checkError(fail, 500, "storage_error", "storage failure");
+    CHECK(has(fail, "none of the 2 were stored"));
+    CHECK_EQ(body(app.get("/items/count"))["count"].get<int>(), 2);
+}
+
+TEST(api_doc_bulk_delete) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"" + repeatWords(30) + "\",\"chunkWords\":20,\"overlapWords\":0}");  // 1,2
+    app.post("/doc/insert", "{\"title\":\"B\",\"text\":\"bee\"}");     // 3
+    app.post("/doc/insert", "{\"title\":\"C\",\"text\":\"sea\"}");     // 4
+    app.post("/doc/insert", "{\"title\":\"D\",\"text\":\"dee\"}");     // 5
+
+    // something missing: 404, lists what is missing, deletes nothing
+    auto miss = app.post("/doc/bulk-delete", "{\"ids\":[3,42],\"docIds\":[1,77]}");
+    CHECK_EQ(miss->status, 404);
+    Json m = body(miss);
+    CHECK_EQ(m["code"].get<std::string>(), std::string("not_found"));
+    CHECK_EQ(dumpJson(m["missingIds"]), std::string("[42]"));
+    CHECK_EQ(dumpJson(m["missingDocIds"]), std::string("[77]"));
+    CHECK_EQ(app.docDB->size(), 5u);
+
+    auto ok = app.post("/doc/bulk-delete", "{\"ids\":[3,4],\"docIds\":[1]}");
+    CHECK_EQ(ok->status, 200);
+    CHECK_EQ(dumpJson(body(ok)), std::string("{\"deleted\":[1,2,3,4],\"count\":4}"));
+    CHECK_EQ(dumpJson(body(app.get("/doc/count"))), std::string("{\"documents\":1,\"chunks\":1}"));
+    CHECK_EQ(app.post("/doc/bulk-delete", "{\"ids\":[3]}")->status, 404);   // already gone
+
+    for (const char* b : {"{}", "{\"ids\":[]}", "{\"ids\":[\"5\"]}", "{\"ids\":5}", "{\"docIds\":[1.5]}",
+                          "{\"ids\":[], \"docIds\":[]}"})
+        checkError(app.post("/doc/bulk-delete", b), 400, "invalid_argument", b);
+    std::string many = "[";
+    for (int i = 0; i < 1001; i++) many += std::string(i ? "," : "") + "5";
+    checkError(app.post("/doc/bulk-delete", "{\"ids\":" + many + "]}"), 400, "invalid_argument", "too many");
+
+    rawSql(app.dbPath, "CREATE TRIGGER no_del BEFORE DELETE ON documents"
+                       " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+    checkError(app.post("/doc/bulk-delete", "{\"ids\":[5]}"), 500, "storage_error", "storage failure");
+    CHECK_EQ(app.docDB->size(), 1u);
+}
+
+TEST(api_health) {
+    App app;
+    {
+        std::lock_guard<std::mutex> lk(app.mock.mu);
+        app.mock.tagsBody = "{\"models\":[{\"name\":\"nomic-embed-text:latest\"},{\"name\":\"llama3.2:latest\"}]}";
+    }
+    auto h = app.get("/health");
+    CHECK_EQ(h->status, 200);
+    Json j = body(h);
+    CHECK_EQ(j["status"].get<std::string>(), std::string("ok"));
+    CHECK(j["database"]["ok"].get<bool>());
+    CHECK_EQ(j["database"]["journalMode"].get<std::string>(), std::string("wal"));
+    CHECK(j["ollama"]["embedModel"]["installed"].get<bool>());
+    CHECK_EQ(app.get("/health/ollama")->status, 200);
+    CHECK_EQ(app.get("/health/db")->status, 200);
+    CHECK(has(app.get("/health/db"), "\"status\":\"ok\""));
+
+    {   // a different tag of the model does not count
+        std::lock_guard<std::mutex> lk(app.mock.mu);
+        app.mock.tagsBody = "{\"models\":[{\"name\":\"nomic-embed-text:latest\"},{\"name\":\"llama3.2:1b\"}]}";
+    }
+    auto o = app.get("/health/ollama");
+    CHECK_EQ(o->status, 503);
+    Json oj = body(o);
+    CHECK_EQ(oj["status"].get<std::string>(), std::string("degraded"));
+    CHECK_EQ(dumpJson(oj["missingModels"]), std::string("[\"llama3.2\"]"));
+    CHECK(oj["reachable"].get<bool>());
+    auto overall = app.get("/health");
+    CHECK_EQ(overall->status, 200);   // Ollama problems only degrade the service
+    CHECK(has(overall, "\"status\":\"degraded\""));
+
+    rawSql(app.dbPath, "DROP TABLE vectors;");
+    auto broken = app.get("/health");
+    CHECK_EQ(broken->status, 503);
+    CHECK(has(broken, "\"status\":\"unavailable\""));
+    auto db = app.get("/health/db");
+    CHECK_EQ(db->status, 503);
+    CHECK(has(db, "no such table: vectors"));
+}
+
+TEST(api_health_ollama_offline) {
+    App app(1);   // nothing listens on port 1
+    auto o = app.get("/health/ollama");
+    CHECK_EQ(o->status, 503);
+    Json j = body(o);
+    CHECK_EQ(j["status"].get<std::string>(), std::string("unavailable"));
+    CHECK(!j["reachable"].get<bool>());
+    CHECK(j["error"].get<std::string>().find("cannot reach Ollama") != std::string::npos);
+    CHECK_EQ(app.get("/health")->status, 200);
 }

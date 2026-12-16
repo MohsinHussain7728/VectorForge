@@ -30,7 +30,8 @@ void registerServerRoutes(
     VectorDB &db,
     DocumentDB &docDB,
     OllamaClient &ollama,
-    int dims)
+    int dims,
+    StorageManager *storage)
 {
     // ── cross-cutting behaviour ─────────────────────────────────────
 
@@ -95,6 +96,79 @@ void registerServerRoutes(
                        {"docDims", docDB.getDims()},
                        {"demoDims", dims},
                        {"demoCount", db.size()}}); });
+
+    // ── health ──────────────────────────────────────────────────────
+    // 200 when usable, 503 when not. The body is a health report (not the
+    // error contract): {"status": "ok" | "degraded" | "unavailable", ...}.
+
+    auto dbReport = [storage]() {
+        StorageHealth h;
+        if (storage)
+            h = storage->health();
+        else
+            h.error = "no database configured";
+        Json j = {{"ok", h.ok},
+                  {"journalMode", h.journalMode},
+                  {"vectorRows", h.vectorRows},
+                  {"documentRows", h.documentRows}};
+        if (!h.ok)
+            j["error"] = h.error;
+        return j;
+    };
+
+    auto ollamaReport = [&ollama]() {
+        OllamaHealth h = ollama.health();
+        Json missing = Json::array();
+        if (h.reachable && !h.embedModelInstalled) missing.push_back(ollama.embedModel);
+        if (h.reachable && !h.genModelInstalled) missing.push_back(ollama.genModel);
+        Json j = {{"ok", h.ok()},
+                  {"reachable", h.reachable},
+                  {"latencyMs", h.latencyMs},
+                  {"embedModel", {{"name", ollama.embedModel}, {"installed", h.embedModelInstalled}}},
+                  {"genModel", {{"name", ollama.genModel}, {"installed", h.genModelInstalled}}},
+                  {"missingModels", missing}};
+        if (!h.reachable)
+            j["error"] = h.error;
+        else if (!missing.empty())
+            j["error"] = "model(s) not installed; run 'ollama pull <name>'";
+        return j;
+    };
+
+    // GET /health/db
+    svr.Get("/health/db", [dbReport](const httplib::Request &, httplib::Response &res)
+            {
+        cors(res);
+        Json r = dbReport();
+        bool ok = r["ok"].get<bool>();
+        Json body = {{"status", ok ? "ok" : "unavailable"}};
+        body.update(r);
+        sendJson(res, body, ok ? 200 : 503); });
+
+    // GET /health/ollama
+    svr.Get("/health/ollama", [ollamaReport](const httplib::Request &, httplib::Response &res)
+            {
+        cors(res);
+        Json r = ollamaReport();
+        bool ok = r["ok"].get<bool>();
+        Json body = {{"status", ok ? "ok" : r["reachable"].get<bool>() ? "degraded" : "unavailable"}};
+        body.update(r);
+        sendJson(res, body, ok ? 200 : 503); });
+
+    // GET /health  -> 503 only if the database is unusable; Ollama problems
+    // only disable documents/RAG, so they make the service "degraded" (200).
+    svr.Get("/health", [&, dbReport, ollamaReport](const httplib::Request &, httplib::Response &res)
+            {
+        cors(res);
+        Json dbr = dbReport(), olr = ollamaReport();
+        bool dbOk = dbr["ok"].get<bool>(), olOk = olr["ok"].get<bool>();
+        const char *status = !dbOk ? "unavailable" : !olOk ? "degraded" : "ok";
+        sendJson(res, {{"status", status},
+                       {"database", dbr},
+                       {"ollama", olr},
+                       {"vectors", db.size()},
+                       {"documents", docDB.documentCount()},
+                       {"documentChunks", docDB.size()}},
+                 dbOk ? 200 : 503); });
 
     // GET /stats
     svr.Get("/stats", [&](const httplib::Request &, httplib::Response &res)

@@ -73,6 +73,46 @@ int VectorDB::insert(const std::string &meta, const std::string &cat,
     return v.id;
 }
 
+bool VectorDB::insertBatch(const std::vector<NewVector> &items, std::vector<int> &ids, DistFn dist)
+{
+    std::lock_guard<std::mutex> lk(mu);
+    ids.clear();
+
+    if (items.empty())
+        return false;
+    for (const auto &it : items)
+        if ((int)it.emb.size() != dims)
+            return false;
+
+    std::vector<VectorItem> rows;
+    for (size_t i = 0; i < items.size(); i++)
+        rows.push_back({nextId + (int)i, items[i].meta, items[i].cat, items[i].emb});
+
+    // Persist first, in one transaction; memory changes only after COMMIT.
+    if (storage)
+    {
+        StorageManager::Transaction tx(*storage);
+        if (!tx.active())
+            return false;
+        for (const auto &v : rows)
+            if (!storage->saveVector(v))
+                return false;   // ~Transaction rolls back
+        if (!tx.commit())
+            return false;
+    }
+
+    nextId += (int)rows.size();
+    for (const auto &v : rows)
+    {
+        store[v.id] = v;
+        bf.insert(v);
+        kdt.insert(v);
+        hnsw.insert(v, dist);
+        ids.push_back(v.id);
+    }
+    return true;
+}
+
 bool VectorDB::remove(int id)
 {
     std::lock_guard<std::mutex> lk(mu);
@@ -159,8 +199,10 @@ std::vector<VectorItem> VectorDB::all()
 {
     std::lock_guard<std::mutex> lk(mu);
     std::vector<VectorItem> r;
+    r.reserve(store.size());
     for (auto &[id, v] : store)
         r.push_back(v);
+    std::sort(r.begin(), r.end(), [](const VectorItem &a, const VectorItem &b) { return a.id < b.id; });
     return r;
 }
 

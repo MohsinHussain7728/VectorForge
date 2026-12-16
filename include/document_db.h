@@ -17,23 +17,10 @@ struct VectorItem;
 // DOCUMENT ITEM
 // =====================================================================
 
-
-struct DocItem{
-
-    int id;
-
-    std::string title;
-
-    std::string text;
-
-    std::vector<float> emb;
-
-    // Metadata
-    std::string sourceType;      // txt, pdf, md, html, ...
-    std::string originalFile;    // Original uploaded filename
-    std::string createdAt;       // ISO-8601 timestamp
-
-};
+// One stored chunk with its document metadata (id, title, text, emb,
+// docId, docTitle, chunkIndex, chunkCount, sourceType, originalFile,
+// createdAt). Same layout in memory and in SQLite.
+using DocItem = StoredDocument;
 
 
 // =====================================================================
@@ -67,10 +54,19 @@ public:
         std::vector<float> emb;
     };
 
-    // Inserts all chunks atomically (one SQLite transaction): on success `ids`
-    // holds their ids in order; on failure nothing is stored, in SQLite or in
-    // memory, and no id is used up.
-    bool insertBatch(const std::vector<NewChunk>& chunks, std::vector<int>& ids);
+    // Metadata shared by every chunk of one inserted document.
+    struct DocMeta {
+        std::string title;                 // "" = first chunk's title
+        std::string sourceType;            // "" = "text"
+        std::string originalFile;
+    };
+
+    // Inserts the chunks of one document atomically (one SQLite transaction):
+    // on success `ids` holds their ids in order and the document's docId is
+    // ids[0]; on failure nothing is stored, in SQLite or in memory, and no id
+    // is used up.
+    bool insertBatch(const std::vector<NewChunk>& chunks, std::vector<int>& ids,
+                     const DocMeta& meta = DocMeta());
 
     // Semantic search — returns top-k most similar chunks
     std::vector<std::pair<float, DocItem>> search(
@@ -82,11 +78,36 @@ public:
     // false if the id does not exist or SQLite failed; use contains() to tell them apart.
     bool remove(int id);
 
+    struct RemoveReport {
+        std::vector<int> removed;          // chunk ids, ascending
+        std::vector<int> missingIds;       // requested chunk ids that do not exist
+        std::vector<int> missingDocIds;    // requested documents with no chunks
+        bool storageFailed = false;
+        bool ok() const { return !storageFailed && missingIds.empty() && missingDocIds.empty(); }
+    };
+
+    // Removes the given chunks plus every chunk of the given documents, all
+    // or nothing: if anything requested is missing or SQLite fails, nothing
+    // is removed (one transaction).
+    RemoveReport removeBatch(const std::vector<int>& ids, const std::vector<int>& docIds);
+
     bool contains(int id);
 
+    // All chunks, ordered by id.
     std::vector<DocItem> all();
 
-    size_t size();
+    struct DocSummary {
+        int docId;
+        std::string title, sourceType, originalFile, createdAt;
+        std::vector<int> chunkIds;         // chunks still stored, ascending
+        int chunkCount;                    // chunks the document was inserted with
+    };
+
+    // One entry per document, ordered by docId.
+    std::vector<DocSummary> documents();
+
+    size_t size();                         // number of chunks
+    size_t documentCount();
 
     int getDims();
 

@@ -3,6 +3,8 @@
 #include "json_utils.h"
 #include "distance_utils.h"
 
+#include <algorithm>
+
 static const int kMaxK = 1000;
 
 struct SearchQuery
@@ -44,6 +46,36 @@ static bool parseSearchQuery(const httplib::Request &req, int dims, SearchQuery 
 }
 
 // Parses the id captured by a /.../(\d+) route; sends 400 if it does not fit an int.
+// Validates one {"metadata","category","embedding"} object, as used by
+// /insert and by each element of /bulk-insert. On error sets `why`.
+static bool parseVectorItem(const Json &obj, int dims, VectorDB::NewVector &out, std::string &why)
+{
+    if (!obj.is_object()) {
+        why = "must be a JSON object";
+        return false;
+    }
+    if (getString(obj, "metadata", out.meta) != FieldStatus::Ok || out.meta.empty()) {
+        why = "\"metadata\" must be a non-empty string";
+        return false;
+    }
+    out.cat.clear();
+    if (getString(obj, "category", out.cat) == FieldStatus::Invalid) {
+        why = "\"category\" must be a string";
+        return false;
+    }
+    if (getFloatArray(obj, "embedding", out.emb) != FieldStatus::Ok) {
+        why = "\"embedding\" must be an array of " + std::to_string(dims) + " finite numbers";
+        return false;
+    }
+    if ((int)out.emb.size() != dims) {
+        why = "need " + std::to_string(dims) + "D embedding, got " + std::to_string(out.emb.size()) + "D";
+        return false;
+    }
+    return true;
+}
+
+static const int kMaxBulkItems = 1000;
+
 static bool parseIdParam(const httplib::Request &req, int &id, httplib::Response &res)
 {
     if (parseIntStrict(req.matches[1], id))
@@ -86,33 +118,54 @@ void registerDemoRoutes(
         if (!parseJsonBody(req, res, body))
             return;
 
-        std::string meta, cat;
-        std::vector<float> emb;
-        if (getString(body, "metadata", meta) != FieldStatus::Ok || meta.empty()) {
-            sendError(res, 400, err::InvalidArgument, "\"metadata\" must be a non-empty string");
-            return;
-        }
-        if (getString(body, "category", cat) == FieldStatus::Invalid) {
-            sendError(res, 400, err::InvalidArgument, "\"category\" must be a string");
-            return;
-        }
-        if (getFloatArray(body, "embedding", emb) != FieldStatus::Ok) {
-            sendError(res, 400, err::InvalidArgument,
-                      "\"embedding\" must be an array of " + std::to_string(dims) + " finite numbers");
-            return;
-        }
-        if ((int)emb.size() != dims) {
-            sendError(res, 400, err::InvalidArgument,
-                      "need " + std::to_string(dims) + "D embedding, got " + std::to_string(emb.size()) + "D");
+        VectorDB::NewVector item;
+        std::string why;
+        if (!parseVectorItem(body, dims, item, why)) {
+            sendError(res, 400, err::InvalidArgument, why);
             return;
         }
 
-        int id = db.insert(meta, cat, emb, getDistFn("cosine"));
+        int id = db.insert(item.meta, item.cat, item.emb, getDistFn("cosine"));
         if (id < 0) {
             sendError(res, 500, err::StorageError, "failed to persist vector");
             return;
         }
         sendJson(res, {{"id", id}}); });
+
+    // POST /bulk-insert {"items":[{"metadata":..,"category":..,"embedding":[..]}, ...]}
+    // Every item is validated before any is stored; then all are stored in
+    // one transaction (all or nothing).
+    svr.Post("/bulk-insert", [&, dims](const httplib::Request &req, httplib::Response &res)
+             {
+        cors(res);
+        Json body;
+        if (!parseJsonBody(req, res, body))
+            return;
+        auto it = body.find("items");
+        if (it == body.end() || !it->is_array() || it->empty() || (int)it->size() > kMaxBulkItems) {
+            sendError(res, 400, err::InvalidArgument,
+                      "need \"items\": an array of 1 to " + std::to_string(kMaxBulkItems) + " vectors");
+            return;
+        }
+
+        std::vector<VectorDB::NewVector> items(it->size());
+        for (size_t i = 0; i < it->size(); i++) {
+            std::string why;
+            if (!parseVectorItem((*it)[i], dims, items[i], why)) {
+                sendError(res, 400, err::InvalidArgument,
+                          "items[" + std::to_string(i) + "]: " + why + "; nothing was stored");
+                return;
+            }
+        }
+
+        std::vector<int> ids;
+        if (!db.insertBatch(items, ids, getDistFn("cosine"))) {
+            sendError(res, 500, err::StorageError,
+                      "failed to persist vectors; none of the " + std::to_string(items.size()) +
+                      " were stored");
+            return;
+        }
+        sendJson(res, {{"ids", ids}, {"count", ids.size()}}); });
 
     // DELETE /delete/123
     svr.Delete(R"(/delete/(\d+))", [&](const httplib::Request &req, httplib::Response &res)
@@ -132,17 +185,34 @@ void registerDemoRoutes(
         }
         sendJson(res, {{"ok", true}}); });
 
-    // GET /items  (legacy: bare array)
-    svr.Get("/items", [&](const httplib::Request &, httplib::Response &res)
+    // GET /items?offset=0&limit=100  (legacy: bare array, ordered by id;
+    // without offset/limit returns everything; total in X-Total-Count)
+    svr.Get("/items", [&](const httplib::Request &req, httplib::Response &res)
             {
         cors(res);
+        Page page;
+        if (!parsePage(req, res, page))
+            return;
+        auto all = db.all();
+        size_t begin = std::min(all.size(), (size_t)page.offset);
+        size_t end = page.limit ? std::min(all.size(), begin + (size_t)page.limit) : all.size();
+
         Json items = Json::array();
-        for (auto &v : db.all())
+        for (size_t i = begin; i < end; i++) {
+            const auto &v = all[i];
             items.push_back({{"id", v.id},
                              {"metadata", v.metadata},
                              {"category", v.category},
                              {"embedding", roundedArray(v.emb, 4)}});
+        }
+        res.set_header("X-Total-Count", std::to_string(all.size()));
         sendJson(res, items); });
+
+    // GET /items/count
+    svr.Get("/items/count", [&](const httplib::Request &, httplib::Response &res)
+            {
+        cors(res);
+        sendJson(res, {{"count", db.size()}}); });
 
     // GET /benchmark?v=..&k=5&metric=cosine
     svr.Get("/benchmark", [&, dims](const httplib::Request &req, httplib::Response &res)

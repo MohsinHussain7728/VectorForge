@@ -6,12 +6,33 @@
 #include "vector_item.h"
 #include <sqlite3.h>
 
+// One chunk of a document. Chunks inserted together form one document,
+// identified by docId (the id of its first chunk).
 struct StoredDocument
 {
     int id;
-    std::string title;
+    std::string title;          // chunk title, e.g. "Networking [2/3]"
     std::string text;
     std::vector<float> emb;
+
+    // Metadata. Rows written before these columns existed get values derived
+    // from the "title [i/n]" naming when loaded (see loadDocuments()).
+    int docId = 0;              // 0 when saving: use id
+    std::string docTitle;       // document title without the " [i/n]" suffix
+    int chunkIndex = 1;         // 1-based
+    int chunkCount = 1;
+    std::string sourceType;     // e.g. "text", "md", "pdf"
+    std::string originalFile;   // uploaded file name, if any
+    std::string createdAt;      // ISO-8601 UTC; "" for legacy rows
+};
+
+struct StorageHealth
+{
+    bool ok = false;
+    std::string journalMode;
+    long long vectorRows = 0;
+    long long documentRows = 0;
+    std::string error;          // set when !ok
 };
 
 
@@ -38,7 +59,12 @@ public:
     bool open(const std::string& dbPath);
     void close();
 
+    // Creates missing tables and adds columns introduced after a database
+    // was created (the documents metadata columns), so old files keep working.
     bool initializeSchema();
+
+    // Runs a real query against both tables; never throws.
+    StorageHealth health();
 
     // Inserts fail (instead of overwriting) if the id already exists.
     bool saveVector(const VectorItem& item);

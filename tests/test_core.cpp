@@ -372,3 +372,61 @@ TEST(all_indexes_return_nothing_for_k_zero_or_negative) {
         CHECK(h.knn(items[0].emb, k, 50, cosine).empty());
     }
 }
+
+// ── configurable chunking (Task 6) ──────────────────────────────────
+
+TEST(chunker_custom_size_and_overlap) {
+    auto c = chunkText(words(25), 10, 2);   // step 8: [0,10) [8,18) [16,25)
+    CHECK_EQ(c.size(), 3u);
+    CHECK_EQ(c[0], words(10));
+    CHECK_EQ(c[1], words(10, 8));
+    CHECK_EQ(c[2], words(9, 16));
+}
+
+TEST(chunker_overlap_not_smaller_than_size_terminates) {
+    // Used to loop forever (step <= 0); now advances one word at a time.
+    auto c = chunkText(words(12), 10, 10);
+    CHECK_EQ(c.size(), 3u);
+    CHECK(chunkText(words(12), 10, 50).size() == 3u);
+    CHECK(chunkText(words(12), 0, 0).size() == 12u);   // size clamped to 1 word
+}
+
+TEST(chunk_config_validation) {
+    CHECK(validateChunkConfig({250, 30}));
+    CHECK(validateChunkConfig({kMinChunkWords, 0}));
+    CHECK(validateChunkConfig({kMaxChunkWords, kMaxChunkWords / 2}));
+    std::string why;
+    CHECK(!validateChunkConfig({kMinChunkWords - 1, 0}, &why));
+    CHECK(why.find("chunk size") != std::string::npos);
+    CHECK(!validateChunkConfig({kMaxChunkWords + 1, 0}));
+    CHECK(!validateChunkConfig({100, 51}, &why));
+    CHECK(why.find("overlap") != std::string::npos);
+    CHECK(!validateChunkConfig({100, -1}));
+}
+
+TEST(chunk_config_from_env) {
+    setEnv("VF_CHUNK_WORDS", "");
+    setEnv("VF_CHUNK_OVERLAP", "");
+    ChunkConfig d = chunkConfigFromEnv();
+    CHECK_EQ(d.words, 250);
+    CHECK_EQ(d.overlap, 30);
+
+    setEnv("VF_CHUNK_WORDS", "120");
+    setEnv("VF_CHUNK_OVERLAP", "20");
+    ChunkConfig c = chunkConfigFromEnv();
+    CHECK_EQ(c.words, 120);
+    CHECK_EQ(c.overlap, 20);
+
+    setEnv("VF_CHUNK_OVERLAP", "100");   // more than half of 120: whole config rejected
+    std::string log = captureLog([&] { c = chunkConfigFromEnv(); });
+    CHECK_EQ(c.words, 250);
+    CHECK(log.find("ignored") != std::string::npos);
+
+    setEnv("VF_CHUNK_WORDS", "lots");
+    setEnv("VF_CHUNK_OVERLAP", "");
+    log = captureLog([&] { c = chunkConfigFromEnv(); });
+    CHECK_EQ(c.words, 250);
+    CHECK(log.find("not a number") != std::string::npos);
+
+    setEnv("VF_CHUNK_WORDS", "");
+}
