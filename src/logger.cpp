@@ -49,6 +49,8 @@ std::string timestamp() {
 
 namespace logger {
 
+std::string utcNow() { return timestamp(); }
+
 void setLevel(LogLevel level) { gLevel = static_cast<int>(level); }
 
 LogLevel level() { return static_cast<LogLevel>(gLevel.load()); }

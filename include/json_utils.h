@@ -47,10 +47,22 @@ enum class FieldStatus { Missing, Ok, Invalid };
 FieldStatus getString(const Json& obj, const char* key, std::string& out);       // JSON string
 FieldStatus getInt(const Json& obj, const char* key, int& out);                  // JSON integer in int range
 FieldStatus getFloatArray(const Json& obj, const char* key, std::vector<float>& out);  // array of finite numbers
+FieldStatus getIntArray(const Json& obj, const char* key, std::vector<int>& out);      // array of integers in int range
 
 // Query-string parsers: strict, whole input must be valid.
 bool parseIntStrict(const std::string& s, int& out);                      // base-10 int, no '+' or spaces
 bool parseVecStrict(const std::string& s, std::vector<float>& out);       // comma-separated finite numbers
+
+// Pagination from ?offset=&limit= (offset >= 0, limit 1..kMaxPageLimit).
+// `requested` is false when neither parameter was given; then limit is
+// `defaultLimit` (0 = no limit). On a bad value sends 400 and returns false.
+constexpr int kMaxPageLimit = 1000;
+struct Page {
+    int offset = 0;
+    int limit = 0;
+    bool requested = false;
+};
+bool parsePage(const httplib::Request& req, httplib::Response& res, Page& page, int defaultLimit = 0);
 
 // Rounds to `decimals` places so floats serialise compactly (0.1 not 0.10000000149).
 double roundTo(float v, int decimals);

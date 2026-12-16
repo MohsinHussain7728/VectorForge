@@ -20,6 +20,35 @@ static std::string sqliteError(sqlite3* db)
     return db ? sqlite3_errmsg(db) : "database is not open";
 }
 
+// Rows saved before the metadata columns existed: derive the document from
+// the "<title> [i/n]" chunk naming /doc/insert has always used. Chunks of one
+// document were inserted with consecutive ids, so its first chunk is id-(i-1).
+static void inferLegacyMetadata(StoredDocument& d)
+{
+    d.docId = d.id;
+    d.docTitle = d.title;
+    d.chunkIndex = d.chunkCount = 1;
+    d.sourceType = "text";
+
+    const std::string& t = d.title;
+    size_t open = t.rfind(" [");
+    if (open == std::string::npos || t.empty() || t.back() != ']')
+        return;
+    std::string inside = t.substr(open + 2, t.size() - open - 3);   // "i/n"
+    size_t slash = inside.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 == inside.size() ||
+        inside.find_first_not_of("0123456789/") != std::string::npos || inside.size() > 12)
+        return;
+    int i = std::stoi(inside.substr(0, slash));
+    int n = std::stoi(inside.substr(slash + 1));
+    if (i < 1 || n < 2 || i > n || d.id - (i - 1) < 1)
+        return;
+    d.docId = d.id - (i - 1);
+    d.docTitle = t.substr(0, open);
+    d.chunkIndex = i;
+    d.chunkCount = n;
+}
+
 StorageManager::StorageManager() : db(nullptr) {}
 
 StorageManager::~StorageManager() {
@@ -221,7 +250,14 @@ bool StorageManager::initializeSchema() {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             filename TEXT NOT NULL,
             chunk_text TEXT NOT NULL,
-            embedding TEXT NOT NULL
+            embedding TEXT NOT NULL,
+            doc_id INTEGER,
+            doc_title TEXT,
+            chunk_index INTEGER,
+            chunk_count INTEGER,
+            source_type TEXT,
+            original_file TEXT,
+            created_at TEXT
         );
     )";
 
@@ -237,6 +273,37 @@ bool StorageManager::initializeSchema() {
         LOG_ERROR("Storage", "creating documents table failed: " << errMsg);
         sqlite3_free(errMsg);
         return false;
+    }
+
+    // Metadata columns added in Sprint 4. Databases created earlier lack
+    // them; ALTER TABLE adds them (existing rows get NULL).
+    static const char* const metadataColumns[][2] = {
+        {"doc_id", "INTEGER"},      {"doc_title", "TEXT"},
+        {"chunk_index", "INTEGER"}, {"chunk_count", "INTEGER"},
+        {"source_type", "TEXT"},    {"original_file", "TEXT"},
+        {"created_at", "TEXT"},
+    };
+
+    std::vector<std::string> existing;
+    sqlite3_stmt* info = nullptr;
+    if (sqlite3_prepare_v2(db, "PRAGMA table_info(documents);", -1, &info, nullptr) != SQLITE_OK) {
+        LOG_ERROR("Storage", "reading documents columns failed: " << sqliteError(db));
+        return false;
+    }
+    while (sqlite3_step(info) == SQLITE_ROW)
+        existing.push_back(columnText(info, 1));
+    sqlite3_finalize(info);
+
+    for (const auto& col : metadataColumns) {
+        bool present = false;
+        for (const auto& e : existing)
+            present = present || e == col[0];
+        if (present)
+            continue;
+        std::string sql = std::string("ALTER TABLE documents ADD COLUMN ") + col[0] + " " + col[1] + ";";
+        if (!exec(sql.c_str()))
+            return false;
+        LOG_INFO("Storage", "migrated documents table: added column " << col[0]);
     }
 
     LOG_DEBUG("Storage", "schema initialized");
@@ -277,8 +344,9 @@ bool StorageManager::saveDocument(const StoredDocument& document)
     std::lock_guard<std::recursive_mutex> lk(mu);
     const char* sql =
         "INSERT INTO documents "
-        "(id, filename, chunk_text, embedding) "
-        "VALUES (?, ?, ?, ?);";
+        "(id, filename, chunk_text, embedding, doc_id, doc_title, chunk_index, "
+        "chunk_count, source_type, original_file, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
     sqlite3_stmt* stmt;
 
@@ -316,6 +384,14 @@ bool StorageManager::saveDocument(const StoredDocument& document)
         SQLITE_TRANSIENT
     );
 
+    sqlite3_bind_int(stmt, 5, document.docId ? document.docId : document.id);
+    sqlite3_bind_text(stmt, 6, document.docTitle.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 7, document.chunkIndex);
+    sqlite3_bind_int(stmt, 8, document.chunkCount);
+    sqlite3_bind_text(stmt, 9, document.sourceType.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 10, document.originalFile.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 11, document.createdAt.c_str(), -1, SQLITE_TRANSIENT);
+
     if (sqlite3_step(stmt) != SQLITE_DONE)
     {
         LOG_ERROR("Storage", "failed to insert document: " << sqliteError(db));
@@ -335,8 +411,9 @@ std::vector<StoredDocument> StorageManager::loadDocuments()
     std::vector<StoredDocument> documents;
 
     const char* sql =
-        "SELECT id, filename, chunk_text, embedding "
-        "FROM documents;";
+        "SELECT id, filename, chunk_text, embedding, doc_id, doc_title, chunk_index, "
+        "chunk_count, source_type, original_file, created_at "
+        "FROM documents ORDER BY id;";
 
     sqlite3_stmt* stmt;
 
@@ -367,6 +444,21 @@ std::vector<StoredDocument> StorageManager::loadDocuments()
         {
             LOG_WARN("Storage", "skipping document " << document.id << ": missing or malformed embedding");
             continue;
+        }
+
+        if (sqlite3_column_type(stmt, 4) != SQLITE_NULL)
+        {
+            document.docId        = sqlite3_column_int(stmt, 4);
+            document.docTitle     = columnText(stmt, 5);
+            document.chunkIndex   = sqlite3_column_int(stmt, 6);
+            document.chunkCount   = sqlite3_column_int(stmt, 7);
+            document.sourceType   = columnText(stmt, 8);
+            document.originalFile = columnText(stmt, 9);
+            document.createdAt    = columnText(stmt, 10);
+        }
+        else
+        {
+            inferLegacyMetadata(document);
         }
 
         documents.push_back(document);
@@ -486,4 +578,38 @@ void StorageManager::Transaction::rollback()
     if (sqlite3_get_autocommit(sm.db) == 0)
         sm.exec("ROLLBACK;");
     state = State::Done;
+}
+
+
+StorageHealth StorageManager::health()
+{
+    std::lock_guard<std::recursive_mutex> lk(mu);
+    StorageHealth h;
+    if (!db) {
+        h.error = "database is not open";
+        return h;
+    }
+
+    auto scalar = [&](const char* sql, std::string& out) {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) != SQLITE_OK)
+            return false;
+        bool ok = sqlite3_step(st) == SQLITE_ROW;
+        if (ok)
+            out = columnText(st, 0);
+        sqlite3_finalize(st);
+        return ok;
+    };
+
+    std::string vectors, documents;
+    if (!scalar("PRAGMA journal_mode;", h.journalMode) ||
+        !scalar("SELECT COUNT(*) FROM vectors;", vectors) ||
+        !scalar("SELECT COUNT(*) FROM documents;", documents)) {
+        h.error = sqliteError(db);
+        return h;
+    }
+    h.vectorRows = std::stoll(vectors);
+    h.documentRows = std::stoll(documents);
+    h.ok = true;
+    return h;
 }

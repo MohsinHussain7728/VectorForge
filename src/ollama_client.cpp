@@ -101,3 +101,49 @@ std::string OllamaClient::generate(const std::string& prompt, std::string* error
     }
     return "ERROR: " + reason;
 }
+
+// "name" matches "name" and "name:latest" (Ollama's default tag).
+static bool modelMatches(const std::string& wanted, const std::string& installed) {
+    if (installed == wanted)
+        return true;
+    if (wanted.find(':') != std::string::npos)
+        return false;
+    return installed == wanted + ":latest";
+}
+
+OllamaHealth OllamaClient::health() {
+    OllamaHealth h;
+    httplib::Client cli(host, port);
+    cli.set_connection_timeout(2, 0);
+    cli.set_read_timeout(2, 0);
+
+    auto t0 = std::chrono::steady_clock::now();
+    auto res = cli.Get("/api/tags");
+    h.latencyMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - t0).count();
+
+    if (!res) {
+        h.error = "cannot reach Ollama at " + host + ":" + std::to_string(port) +
+                  " (" + httplib::to_string(res.error()) + ")";
+        return h;
+    }
+    if (res->status != 200) {
+        h.error = describeHttpError(*res);
+        return h;
+    }
+    Json j = Json::parse(res->body, nullptr, /*allow_exceptions=*/false);
+    if (!j.is_object() || !j.contains("models") || !j["models"].is_array()) {
+        h.error = "unexpected /api/tags response from Ollama";
+        return h;
+    }
+    h.reachable = true;
+    for (const auto& m : j["models"]) {
+        std::string name;
+        if (!m.is_object() || getString(m, "name", name) != FieldStatus::Ok)
+            continue;
+        h.models.push_back(name);
+        h.embedModelInstalled = h.embedModelInstalled || modelMatches(embedModel, name);
+        h.genModelInstalled = h.genModelInstalled || modelMatches(genModel, name);
+    }
+    return h;
+}

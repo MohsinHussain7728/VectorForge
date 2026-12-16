@@ -4,11 +4,14 @@
 #include "test_framework.h"
 
 #include "document_db.h"
+#include "logger.h"
 #include "storage_manager.h"
 #include "vector_db.h"
 
 #include <sqlite3.h>
 
+#include <regex>
+#include <sstream>
 #include <thread>
 
 // Run raw SQL on the DB file through a second connection (to corrupt or
@@ -428,7 +431,7 @@ TEST(storage_max_ids_count_every_row) {
     CHECK_EQ(t.storage.maxVectorId(), 0);
     CHECK_EQ(t.storage.maxDocumentId(), 0);
     rawExec(t.path, "INSERT INTO vectors VALUES (9, 'bad', 'c', 'not,numbers');"
-                    "INSERT INTO documents VALUES (4, 'd', 't', '1,2');");
+                    "INSERT INTO documents(id, filename, chunk_text, embedding) VALUES (4, 'd', 't', '1,2');");
     CHECK_EQ(t.storage.maxVectorId(), 9);
     CHECK_EQ(t.storage.maxDocumentId(), 4);
 }
@@ -484,7 +487,7 @@ TEST(vectordb_new_ids_skip_rows_that_failed_to_load) {
 
 TEST(documentdb_new_ids_skip_rows_that_failed_to_load) {
     TempDb t;
-    rawExec(t.path, "INSERT INTO documents VALUES (1, 'A', 'a', '1,0,0'),"
+    rawExec(t.path, "INSERT INTO documents(id, filename, chunk_text, embedding) VALUES (1, 'A', 'a', '1,0,0'),"
                     " (7, 'other model', 'b', '1,0,0,0,0');");   // skipped: wrong size
     DocumentDB d(&t.storage);
     d.loadFromStorage();
@@ -549,4 +552,206 @@ TEST(concurrent_rollbacks_never_take_other_writes_with_them) {
     CHECK_EQ(rawCount(t.path, "vectors"), N);      // every vector in memory is also on disk
     CHECK_EQ(rawCount(t.path, "documents"), 0);
     CHECK_EQ(ddb.size(), 0u);
+}
+
+// ── Document metadata, bulk operations, health (Task 6) ─────────────
+
+// A database file as Sprint 3 created it: the 4-column documents table.
+static void createSprint3Db(const std::string& path) {
+    rawExec(path,
+        "CREATE TABLE vectors(id INTEGER PRIMARY KEY, metadata TEXT, category TEXT, embedding TEXT);"
+        "CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL,"
+        " chunk_text TEXT NOT NULL, embedding TEXT NOT NULL);"
+        "INSERT INTO documents VALUES (1, 'Net [1/2]', 'tcp', '1,0'), (2, 'Net [2/2]', 'udp', '0,1'),"
+        " (3, 'Solo', 'one', '1,1'), (4, 'Odd [x/2]', 'two', '1,1'), (5, 'Late [3/2]', 'bad', '1,1');");
+}
+
+TEST(storage_migrates_sprint3_documents_table) {
+    std::string path = vt::tempDbPath("migrate");
+    createSprint3Db(path);
+    {
+        StorageManager s;
+        CHECK(s.open(path));
+        CHECK(s.initializeSchema());
+        CHECK(s.initializeSchema());   // second run: nothing left to add
+        auto docs = s.loadDocuments();
+        CHECK_EQ(docs.size(), 5u);
+        // "Net [1/2]" + "Net [2/2]" are one document, identified by its first chunk
+        CHECK_EQ(docs[0].docId, 1);
+        CHECK_EQ(docs[1].docId, 1);
+        CHECK_EQ(docs[1].docTitle, std::string("Net"));
+        CHECK_EQ(docs[1].chunkIndex, 2);
+        CHECK_EQ(docs[1].chunkCount, 2);
+        CHECK_EQ(docs[1].sourceType, std::string("text"));
+        CHECK_EQ(docs[1].createdAt, std::string(""));
+        CHECK_EQ(docs[2].docId, 3);
+        CHECK_EQ(docs[2].docTitle, std::string("Solo"));
+        // suffixes that are not a valid [i/n] are left alone
+        CHECK_EQ(docs[3].docTitle, std::string("Odd [x/2]"));
+        CHECK_EQ(docs[3].docId, 4);
+        CHECK_EQ(docs[4].docTitle, std::string("Late [3/2]"));
+
+        // New rows carry metadata next to legacy ones.
+        CHECK(s.saveDocument({6, "New", "x", {1, 0}, 0, "New", 1, 1, "md", "a.md", "2026-12-17T00:00:00.000Z"}));
+    }
+    StorageManager s;
+    CHECK(s.open(path));
+    CHECK(s.initializeSchema());
+    auto docs = s.loadDocuments();
+    CHECK_EQ(docs.size(), 6u);
+    CHECK_EQ(docs[5].docId, 6);   // docId 0 when saving means "use the id"
+    CHECK_EQ(docs[5].sourceType, std::string("md"));
+    CHECK_EQ(docs[5].originalFile, std::string("a.md"));
+    s.close();
+    vt::removeFile(path);
+}
+
+TEST(new_database_needs_no_migration) {
+    std::string out;
+    {
+        std::ostringstream buf;
+        logger::setSink(&buf);
+        { TempDb t; t.reopen(); }
+        logger::setSink(nullptr);
+        out = buf.str();
+    }
+    CHECK(out.find("migrated") == std::string::npos);
+}
+
+TEST(documentdb_metadata_survives_restart) {
+    TempDb t;
+    {
+        DocumentDB d(&t.storage);
+        std::vector<int> ids;
+        DocumentDB::DocMeta meta{"Guide", "md", "guide.md"};
+        CHECK(d.insertBatch({{"Guide [1/2]", "a", {1, 0}}, {"Guide [2/2]", "b", {0, 1}}}, ids, meta));
+        CHECK(d.insertBatch({{"Plain", "c", {1, 1}}}, ids));
+    }
+    t.reopen();
+    DocumentDB d(&t.storage);
+    d.loadFromStorage();
+    auto all = d.all();
+    CHECK_EQ(all.size(), 3u);
+    CHECK_EQ(all[1].id, 2);
+    CHECK_EQ(all[1].docId, 1);
+    CHECK_EQ(all[1].docTitle, std::string("Guide"));
+    CHECK_EQ(all[1].chunkIndex, 2);
+    CHECK_EQ(all[1].chunkCount, 2);
+    CHECK_EQ(all[1].sourceType, std::string("md"));
+    CHECK_EQ(all[1].originalFile, std::string("guide.md"));
+    CHECK(std::regex_match(all[1].createdAt, std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)")));
+    CHECK_EQ(all[0].createdAt, all[1].createdAt);   // one timestamp per document
+    CHECK_EQ(all[2].docId, 3);
+    CHECK_EQ(all[2].docTitle, std::string("Plain"));   // defaults: first chunk title, "text"
+    CHECK_EQ(all[2].sourceType, std::string("text"));
+
+    auto docs = d.documents();
+    CHECK_EQ(docs.size(), 2u);
+    CHECK_EQ(docs[0].docId, 1);
+    CHECK((docs[0].chunkIds == std::vector<int>{1, 2}));
+    CHECK_EQ(d.documentCount(), 2u);
+}
+
+TEST(listings_are_ordered_by_id) {
+    TempDb t;
+    VectorDB v(16, &t.storage);
+    DocumentDB d(&t.storage);
+    for (int i = 0; i < 40; i++) {
+        v.insert("v", "c", emb16(0.01f * i), cosine);
+        d.insert("d", "t", {1.0f, (float)i});
+    }
+    int prev = 0;
+    for (auto& x : v.all()) { CHECK(x.id > prev); prev = x.id; }
+    prev = 0;
+    for (auto& x : d.all()) { CHECK(x.id > prev); prev = x.id; }
+}
+
+TEST(documentdb_removeBatch_chunks_and_documents) {
+    TempDb t;
+    DocumentDB d(&t.storage);
+    std::vector<int> ids;
+    CHECK(d.insertBatch({{"A1", "a", {1, 0}}, {"A2", "b", {0, 1}}}, ids));   // doc 1: chunks 1,2
+    CHECK(d.insertBatch({{"B", "c", {1, 1}}}, ids));                        // doc 3: chunk 3
+    CHECK(d.insertBatch({{"C", "d", {1, 2}}}, ids));                        // doc 4: chunk 4
+
+    auto r = d.removeBatch({4}, {1});
+    CHECK(r.ok());
+    CHECK((r.removed == std::vector<int>{1, 2, 4}));
+    CHECK_EQ(d.size(), 1u);
+    CHECK_EQ(rawCount(t.path, "documents"), 1);
+    CHECK_EQ(d.search({1, 1}, 5).size(), 1u);
+}
+
+TEST(documentdb_removeBatch_is_all_or_nothing) {
+    TempDb t;
+    DocumentDB d(&t.storage);
+    std::vector<int> ids;
+    CHECK(d.insertBatch({{"A1", "a", {1, 0}}, {"A2", "b", {0, 1}}}, ids));
+    CHECK(d.insertBatch({{"B", "c", {1, 1}}}, ids));
+
+    auto r = d.removeBatch({1, 9, 9}, {7});   // 9 and doc 7 do not exist
+    CHECK(!r.ok());
+    CHECK((r.missingIds == std::vector<int>{9}));
+    CHECK((r.missingDocIds == std::vector<int>{7}));
+    CHECK(r.removed.empty());
+    CHECK_EQ(d.size(), 3u);
+    CHECK_EQ(rawCount(t.path, "documents"), 3);
+
+    // SQLite fails on the second delete: the first is rolled back too.
+    rawExec(t.path, "CREATE TRIGGER no_del BEFORE DELETE ON documents WHEN OLD.id = 3"
+                    " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+    r = d.removeBatch({1, 3}, {});
+    CHECK(r.storageFailed);
+    CHECK(r.removed.empty());
+    CHECK_EQ(d.size(), 3u);
+    CHECK_EQ(rawCount(t.path, "documents"), 3);
+    CHECK_EQ(d.search({1, 0}, 1).size(), 1u);
+}
+
+TEST(vectordb_insertBatch_is_atomic) {
+    TempDb t;
+    VectorDB v(16, &t.storage);
+    std::vector<int> ids;
+    CHECK(v.insertBatch({{"a", "c", emb16(0.1f)}, {"b", "c", emb16(0.2f)}}, ids, cosine));
+    CHECK((ids == std::vector<int>{1, 2}));
+
+    // a wrong-sized item rejects the whole batch
+    CHECK(!v.insertBatch({{"ok", "c", emb16(0.3f)}, {"short", "c", {1, 2}}}, ids, cosine));
+    CHECK(!v.insertBatch({}, ids, cosine));
+    CHECK(ids.empty());
+
+    // SQLite fails on the 2nd row: the 1st is rolled back, no ids are burned
+    rawExec(t.path, "CREATE TRIGGER fail_vec BEFORE INSERT ON vectors WHEN NEW.id = 4"
+                    " BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+    CHECK(!v.insertBatch({{"c", "c", emb16(0.3f)}, {"d", "c", emb16(0.4f)}}, ids, cosine));
+    CHECK_EQ(v.size(), 2u);
+    CHECK_EQ(rawCount(t.path, "vectors"), 2);
+    rawExec(t.path, "DROP TRIGGER fail_vec;");
+    CHECK(v.insertBatch({{"c", "c", emb16(0.3f)}, {"d", "c", emb16(0.4f)}}, ids, cosine));
+    CHECK((ids == std::vector<int>{3, 4}));
+
+    t.reopen();
+    VectorDB restored(16, &t.storage);
+    restored.loadFromStorage();
+    CHECK_EQ(restored.size(), 4u);
+    CHECK_EQ(restored.search(emb16(0.4f), 1, "euclidean", "bruteforce").hits[0].id, 4);
+}
+
+TEST(storage_health) {
+    TempDb t;
+    t.storage.saveVector({1, "a", "c", {1}});
+    auto h = t.storage.health();
+    CHECK(h.ok);
+    CHECK_EQ(h.journalMode, std::string("wal"));
+    CHECK_EQ(h.vectorRows, 1LL);
+    CHECK_EQ(h.documentRows, 0LL);
+
+    rawExec(t.path, "DROP TABLE documents;");
+    h = t.storage.health();
+    CHECK(!h.ok);
+    CHECK(h.error.find("documents") != std::string::npos);
+
+    StorageManager closed;
+    CHECK(!closed.health().ok);
+    CHECK_EQ(closed.health().error, std::string("database is not open"));
 }

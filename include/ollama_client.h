@@ -5,6 +5,18 @@
 #include <string>
 #include <vector>
 
+struct OllamaHealth
+{
+    bool reachable = false;
+    long long latencyMs = 0;
+    std::vector<std::string> models;   // installed models, as Ollama names them
+    bool embedModelInstalled = false;
+    bool genModelInstalled = false;
+    std::string error;                 // why it is unreachable, if it is
+
+    bool ok() const { return reachable && embedModelInstalled && genModelInstalled; }
+};
+
 class OllamaClient
 {
 private:
@@ -26,6 +38,10 @@ public:
     OllamaClient(const std::string& h = "127.0.0.1", int p = 11434);
 
     bool isAvailable();
+
+    // Asks /api/tags (2 s timeout) and checks embedModel and genModel are
+    // installed. "llama3.2" matches "llama3.2:latest" but not "llama3.2:1b".
+    OllamaHealth health();
 
     // Returns an empty vector on failure; if `error` is given, it receives the reason.
     // Transient failures (no connection, timeout, HTTP 5xx) are retried with backoff,

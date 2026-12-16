@@ -46,20 +46,64 @@ FieldStatus getString(const Json& obj, const char* key, std::string& out) {
     return FieldStatus::Ok;
 }
 
+// A JSON integer that fits in int; rejects 2.5, "3", true.
+static bool toInt(const Json& j, int& out) {
+    if (!j.is_number_integer()) return false;
+    if (j.is_number_unsigned()) {
+        auto v = j.get<std::uint64_t>();
+        if (v > static_cast<std::uint64_t>(INT_MAX)) return false;
+        out = static_cast<int>(v);
+    } else {
+        auto v = j.get<std::int64_t>();
+        if (v < INT_MIN || v > INT_MAX) return false;
+        out = static_cast<int>(v);
+    }
+    return true;
+}
+
 FieldStatus getInt(const Json& obj, const char* key, int& out) {
     auto it = obj.find(key);
     if (it == obj.end() || it->is_null()) return FieldStatus::Missing;
-    if (!it->is_number_integer()) return FieldStatus::Invalid;   // rejects 2.5, "3", true
-    if (it->is_number_unsigned()) {
-        auto v = it->get<std::uint64_t>();
-        if (v > static_cast<std::uint64_t>(INT_MAX)) return FieldStatus::Invalid;
-        out = static_cast<int>(v);
-    } else {
-        auto v = it->get<std::int64_t>();
-        if (v < INT_MIN || v > INT_MAX) return FieldStatus::Invalid;
-        out = static_cast<int>(v);
-    }
+    int v;
+    if (!toInt(*it, v)) return FieldStatus::Invalid;
+    out = v;
     return FieldStatus::Ok;
+}
+
+FieldStatus getIntArray(const Json& obj, const char* key, std::vector<int>& out) {
+    auto it = obj.find(key);
+    if (it == obj.end() || it->is_null()) return FieldStatus::Missing;
+    if (!it->is_array()) return FieldStatus::Invalid;
+    std::vector<int> v;
+    v.reserve(it->size());
+    for (const auto& e : *it) {
+        int n;
+        if (!toInt(e, n)) return FieldStatus::Invalid;
+        v.push_back(n);
+    }
+    out = std::move(v);
+    return FieldStatus::Ok;
+}
+
+bool parsePage(const httplib::Request& req, httplib::Response& res, Page& page, int defaultLimit) {
+    page = Page{0, defaultLimit, false};
+    if (req.has_param("offset")) {
+        page.requested = true;
+        if (!parseIntStrict(req.get_param_value("offset"), page.offset) || page.offset < 0) {
+            sendError(res, 400, err::InvalidArgument, "'offset' must be an integer >= 0");
+            return false;
+        }
+    }
+    if (req.has_param("limit")) {
+        page.requested = true;
+        if (!parseIntStrict(req.get_param_value("limit"), page.limit) ||
+            page.limit < 1 || page.limit > kMaxPageLimit) {
+            sendError(res, 400, err::InvalidArgument,
+                      "'limit' must be an integer from 1 to " + std::to_string(kMaxPageLimit));
+            return false;
+        }
+    }
+    return true;
 }
 
 FieldStatus getFloatArray(const Json& obj, const char* key, std::vector<float>& out) {
@@ -138,4 +182,5 @@ void cors(httplib::Response& res) {
     res.set_header("Access-Control-Allow-Origin",  "*");
     res.set_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
     res.set_header("Access-Control-Allow-Headers", "Content-Type");
+    res.set_header("Access-Control-Expose-Headers", "X-Total-Count");   // paginated lists
 }
