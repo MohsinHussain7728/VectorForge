@@ -4,6 +4,7 @@
 
 #include "bruteforce.h"
 #include "chunker.h"
+#include "rag.h"
 #include "distance_utils.h"
 #include "hnsw.h"
 #include "json_utils.h"
@@ -429,4 +430,45 @@ TEST(chunk_config_from_env) {
     CHECK(log.find("not a number") != std::string::npos);
 
     setEnv("VF_CHUNK_WORDS", "");
+}
+
+// ── retrieval settings (Sprint 5) ───────────────────────────────────
+
+TEST(retrieval_config_validation) {
+    CHECK(validateRetrievalConfig({3, 0.7f}));
+    CHECK(validateRetrievalConfig({1, 0.0001f}));
+    CHECK(validateRetrievalConfig({kMaxTopK, 2.0f}));
+    std::string why;
+    CHECK(!validateRetrievalConfig({0, 0.7f}, &why));
+    CHECK(why.find("\"k\"") != std::string::npos);
+    CHECK(!validateRetrievalConfig({kMaxTopK + 1, 0.7f}));
+    CHECK(!validateRetrievalConfig({3, 0.0f}, &why));
+    CHECK(why.find("maxDistance") != std::string::npos);
+    CHECK(!validateRetrievalConfig({3, 2.0001f}));
+    CHECK(!validateRetrievalConfig({3, std::nanf("")}));
+}
+
+TEST(retrieval_config_from_env) {
+    setEnv("VF_RAG_TOP_K", "");
+    setEnv("VF_RAG_MAX_DISTANCE", "");
+    RetrievalConfig d = retrievalConfigFromEnv();
+    CHECK_EQ(d.k, 3);
+    CHECK_EQ(d.maxDistance, 0.5f);
+
+    setEnv("VF_RAG_TOP_K", "5");
+    setEnv("VF_RAG_MAX_DISTANCE", "0.55");
+    RetrievalConfig c = retrievalConfigFromEnv();
+    CHECK_EQ(c.k, 5);
+    CHECK_EQ(c.maxDistance, 0.55f);
+
+    for (auto [k, dist] : {std::pair<const char*, const char*>{"0", "0.5"}, {"5", "abc"}, {"5", "3"}, {"x", "0.5"}}) {
+        setEnv("VF_RAG_TOP_K", k);
+        setEnv("VF_RAG_MAX_DISTANCE", dist);
+        std::string log = captureLog([&] { c = retrievalConfigFromEnv(); });
+        CHECK_EQ(c.k, 3);                // any invalid value: all defaults
+        CHECK_EQ(c.maxDistance, 0.5f);
+        CHECK(log.find("ignored") != std::string::npos);
+    }
+    setEnv("VF_RAG_TOP_K", "");
+    setEnv("VF_RAG_MAX_DISTANCE", "");
 }

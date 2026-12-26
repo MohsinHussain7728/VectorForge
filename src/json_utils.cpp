@@ -70,6 +70,16 @@ FieldStatus getInt(const Json& obj, const char* key, int& out) {
     return FieldStatus::Ok;
 }
 
+FieldStatus getNumber(const Json& obj, const char* key, double& out) {
+    auto it = obj.find(key);
+    if (it == obj.end() || it->is_null()) return FieldStatus::Missing;
+    if (!it->is_number()) return FieldStatus::Invalid;   // rejects "0.5", true
+    double v = it->get<double>();
+    if (!std::isfinite(v)) return FieldStatus::Invalid;
+    out = v;
+    return FieldStatus::Ok;
+}
+
 FieldStatus getIntArray(const Json& obj, const char* key, std::vector<int>& out) {
     auto it = obj.find(key);
     if (it == obj.end() || it->is_null()) return FieldStatus::Missing;

@@ -127,6 +127,8 @@ int main() {
                      << " chunks) | HNSW + KD-Tree + BruteForce");
     ChunkConfig chunking = chunkConfigFromEnv();
     LOG_INFO("Main", "chunking: " << chunking.words << " words, " << chunking.overlap << " overlap");
+    RetrievalConfig retrieval = retrievalConfigFromEnv();
+    LOG_INFO("Main", "retrieval: top " << retrieval.k << " chunks, max cosine distance " << retrieval.maxDistance);
     if (ollamaUp)
         LOG_INFO("Main", "Ollama ONLINE | embed model: " << ollama.embedModel
                          << " | gen model: " << ollama.genModel);
@@ -141,7 +143,8 @@ int main() {
     svr,
     docDB,
     ollama,
-    chunking
+    chunking,
+    retrieval
     );
 
     registerServerRoutes(

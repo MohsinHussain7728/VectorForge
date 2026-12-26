@@ -1,5 +1,10 @@
 #include "rag.h"
 
+#include "logger.h"
+
+#include <cmath>
+#include <cstdlib>
+
 std::string buildRagPrompt(const std::string& question,
                            const std::vector<std::pair<float, DocItem>>& hits)
 {
@@ -16,4 +21,48 @@ std::string buildRagPrompt(const std::string& question,
         "Context:\n" + ctx +
         "Question: " + question + "\n\n"
         "Answer:";
+}
+
+bool validateRetrievalConfig(const RetrievalConfig& c, std::string* why)
+{
+    if (c.k < 1 || c.k > kMaxTopK) {
+        if (why) *why = "\"k\" must be an integer from 1 to " + std::to_string(kMaxTopK);
+        return false;
+    }
+    if (!std::isfinite(c.maxDistance) || c.maxDistance <= 0.0f || c.maxDistance > kMaxCosineDistance) {
+        if (why) *why = "\"maxDistance\" must be a number greater than 0 and at most 2 (cosine distance)";
+        return false;
+    }
+    return true;
+}
+
+RetrievalConfig retrievalConfigFromEnv()
+{
+    RetrievalConfig defaults, c;
+    std::string bad;
+
+    if (const char* v = std::getenv("VF_RAG_TOP_K"); v && *v) {
+        char* end = nullptr;
+        long n = std::strtol(v, &end, 10);
+        if (*end || n < 1 || n > kMaxTopK)
+            bad = std::string("VF_RAG_TOP_K='") + v + "'";
+        else
+            c.k = static_cast<int>(n);
+    }
+    if (const char* v = std::getenv("VF_RAG_MAX_DISTANCE"); v && *v) {
+        char* end = nullptr;
+        float f = std::strtof(v, &end);
+        RetrievalConfig probe = c;
+        probe.maxDistance = f;
+        if (*end || !validateRetrievalConfig(probe))
+            bad += std::string(bad.empty() ? "" : ", ") + "VF_RAG_MAX_DISTANCE='" + v + "'";
+        else
+            c.maxDistance = f;
+    }
+    if (!bad.empty()) {
+        LOG_WARN("RAG", bad << " ignored (k: 1-" << kMaxTopK << ", max distance: >0 to 2); using defaults "
+                 << defaults.k << " / " << defaults.maxDistance);
+        return defaults;
+    }
+    return c;
 }

@@ -36,8 +36,10 @@ namespace {
 struct Options {
     std::string dataset = "eval/dataset.json";
     std::string out;
-    int k = 3;                 // /doc/ask default
-    float maxDist = 0.7f;      // DocumentDB::search default
+    int k = RetrievalConfig().k;                  // the server defaults
+    float maxDist = RetrievalConfig().maxDistance;
+    std::vector<int> sweepK;                      // sweep mode when either is set
+    std::vector<float> sweepDist;
     ChunkConfig chunk;         // 250 / 30, the server default
     bool generate = true;
     std::string host = "127.0.0.1";
@@ -56,7 +58,10 @@ const char* kUsage =
     "  --overlap N         chunk overlap in words (default 30)\n"
     "  --no-generate       retrieval metrics only; skip the LLM (much faster)\n"
     "  --ollama HOST:PORT  Ollama address (default 127.0.0.1:11434)\n"
-    "  --seed N            generation seed (default 42; temperature is 0)\n";
+    "  --seed N            generation seed (default 42; temperature is 0)\n"
+    "  --sweep-k LIST      retrieval-only sweep over k values, e.g. 1,2,3,5\n"
+    "  --sweep-max-dist LIST  ... and/or over cutoffs, e.g. 0.5,0.55,0.6,0.7\n"
+    "                      (one table row per combination; embeds everything once)\n";
 
 double ms(Clock::duration d) {
     return std::chrono::duration<double, std::milli>(d).count();
@@ -85,7 +90,7 @@ bool parseArgs(int argc, char** argv, Options& o, std::string& err) {
         else if (a == "--out") { if (!(v = need(i))) return false; o.out = v; }
         else if (a == "--k") {
             if (!(v = need(i))) return false;
-            if (!parseIntStrict(v, o.k) || o.k < 1 || o.k > 50) { err = "--k must be 1-50"; return false; }
+            if (!parseIntStrict(v, o.k) || o.k < 1 || o.k > kMaxTopK) { err = "--k must be 1-50"; return false; }
         }
         else if (a == "--max-dist") {
             if (!(v = need(i))) return false;
@@ -100,6 +105,21 @@ bool parseArgs(int argc, char** argv, Options& o, std::string& err) {
         else if (a == "--overlap") {
             if (!(v = need(i))) return false;
             if (!parseIntStrict(v, o.chunk.overlap)) { err = "--overlap must be an integer"; return false; }
+        }
+        else if (a == "--sweep-k") {
+            if (!(v = need(i))) return false;
+            std::vector<float> f;
+            if (!parseVecStrict(v, f)) { err = "--sweep-k must be a comma-separated list of integers"; return false; }
+            for (float x : f) {
+                if (x != std::floor(x) || x < 1 || x > kMaxTopK) { err = "--sweep-k values must be integers 1-50"; return false; }
+                o.sweepK.push_back(static_cast<int>(x));
+            }
+        }
+        else if (a == "--sweep-max-dist") {
+            if (!(v = need(i))) return false;
+            if (!parseVecStrict(v, o.sweepDist)) { err = "--sweep-max-dist must be a comma-separated list of numbers"; return false; }
+            for (float x : o.sweepDist)
+                if (x <= 0 || x > kMaxCosineDistance) { err = "--sweep-max-dist values must be in (0, 2]"; return false; }
         }
         else if (a == "--seed") {
             if (!(v = need(i))) return false;
@@ -193,6 +213,89 @@ struct Result {
     double embedMs = 0, searchMs = 0, generateMs = 0, totalMs = 0;
 };
 
+// Retrieval metrics for one question's retrieved chunks.
+struct Scored {
+    std::vector<int> ids;
+    std::vector<float> dists;
+    bool docHit = false, evidenceHit = false;
+    double rr = 0, precision = 0;
+};
+
+Scored score(const Question& q, const std::vector<std::pair<float, DocItem>>& hits,
+             const std::set<int>& evidence, std::map<int, ChunkInfo>& chunks) {
+    Scored s;
+    std::vector<bool> isEvidence, isRelevantDoc;
+    for (const auto& [d, item] : hits) {
+        s.ids.push_back(item.id);
+        s.dists.push_back(d);
+        isEvidence.push_back(evidence.count(item.id) > 0);
+        isRelevantDoc.push_back(std::find(q.relevant.begin(), q.relevant.end(), chunks[item.id].docTitle) != q.relevant.end());
+    }
+    s.evidenceHit = std::find(isEvidence.begin(), isEvidence.end(), true) != isEvidence.end();
+    s.docHit = std::find(isRelevantDoc.begin(), isRelevantDoc.end(), true) != isRelevantDoc.end();
+    s.rr = rageval::reciprocalRank(isEvidence);
+    s.precision = rageval::precision(isRelevantDoc);
+    return s;
+}
+
+// Retrieval-only grid over k and max distance. Questions are embedded once.
+int runSweep(const Options& opt, OllamaClient& ollama, DocumentDB& db, const std::vector<Question>& qs,
+             std::map<std::string, std::set<int>>& evidenceChunks, std::map<int, ChunkInfo>& chunks,
+             const std::string& datasetName, const Json& config) {
+    std::vector<std::vector<float>> embs;
+    for (const auto& q : qs) {
+        std::string why;
+        embs.push_back(ollama.embed(q.text, &why));
+        if (embs.back().empty()) { std::cerr << "error: embedding question " << q.id << " failed: " << why << "\n"; return 3; }
+    }
+    std::vector<int> ks = opt.sweepK.empty() ? std::vector<int>{opt.k} : opt.sweepK;
+    std::vector<float> ds = opt.sweepDist.empty() ? std::vector<float>{opt.maxDist} : opt.sweepDist;
+
+    std::printf("%-4s %-8s %-10s %-7s %-10s %-10s %-12s %-12s %s\n", "k", "maxDist", "recall@k", "MRR",
+                "ctx.prec", "private", "ans.empty", "unans.noise", "avg.chunks");
+    Json rows = Json::array();
+    for (int k : ks) {
+        for (float d : ds) {
+            int n = 0, ev = 0, docHit = 0, empty = 0, precN = 0, unans = 0, noisy = 0, totalChunks = 0, priv = 0, privHit = 0;
+            double rr = 0, prec = 0;
+            for (size_t i = 0; i < qs.size(); i++) {
+                const auto& q = qs[i];
+                auto hits = db.search(embs[i], k, d);
+                totalChunks += (int)hits.size();
+                if (!q.answerable()) {
+                    unans++;
+                    noisy += !hits.empty();
+                    continue;
+                }
+                Scored s = score(q, hits, evidenceChunks[q.id], chunks);
+                n++;
+                ev += s.evidenceHit;
+                docHit += s.docHit;
+                rr += s.rr;
+                if (hits.empty()) empty++;
+                else { prec += s.precision; precN++; }
+                if (q.kind == "private") { priv++; privHit += s.evidenceHit; }
+            }
+            auto f = [](double a, double b) { return b > 0 ? a / b : 0.0; };
+            std::printf("%-4d %-8.3f %-10.4f %-7.4f %-10.4f %-10.4f %-12d %-12.4f %.2f\n", k, d, f(ev, n), f(rr, n),
+                        f(prec, precN), f(privHit, priv), empty, f(noisy, unans), f(totalChunks, qs.size()));
+            rows.push_back({{"k", k}, {"maxDist", r4(d)}, {"evidenceRecallAtK", r4(f(ev, n))},
+                            {"hitAtK", r4(f(docHit, n))}, {"mrrAtK", r4(f(rr, n))},
+                            {"contextPrecision", r4(f(prec, precN))}, {"privateRecallAtK", r4(f(privHit, priv))},
+                            {"answerableNothingRetrieved", empty}, {"unanswerableNoiseRate", r4(f(noisy, unans))},
+                            {"avgChunksRetrieved", r4(f(totalChunks, qs.size()))}});
+        }
+    }
+    if (!opt.out.empty()) {
+        Json report = {{"dataset", datasetName}, {"timestamp", logger::utcNow()}, {"config", config}, {"sweep", rows}};
+        std::ofstream out(opt.out, std::ios::binary);
+        if (!out) { std::cerr << "error: cannot write " << opt.out << "\n"; return 2; }
+        out << report.dump(2, ' ', false, nlohmann::detail::error_handler_t::replace) << "\n";
+        std::cout << "\nSweep results written to " << opt.out << "\n";
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -264,6 +367,17 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (!opt.sweepK.empty() || !opt.sweepDist.empty()) {
+        std::cout << "VectorForge retrieval sweep: " << datasetName << "\n"
+                  << docs.size() << " documents, " << stored.size() << " chunks (" << index << "), "
+                  << qs.size() << " questions | chunking=" << opt.chunk.words << "/" << opt.chunk.overlap
+                  << " | " << ollama.embedModel << "\n\n";
+        Json config = {{"chunkWords", opt.chunk.words}, {"overlapWords", opt.chunk.overlap},
+                       {"embedModel", ollama.embedModel}, {"documents", docs.size()},
+                       {"chunks", stored.size()}, {"index", index}};
+        return runSweep(opt, ollama, db, qs, evidenceChunks, chunks, datasetName, config);
+    }
+
     // Warm up (model load) so it does not count towards the first question.
     ollama.embed("warm up");
     if (opt.generate) ollama.generate("Reply with OK.");
@@ -290,7 +404,9 @@ int main(int argc, char** argv) {
         auto t1 = Clock::now();
         auto hits = db.search(qEmb, opt.k, opt.maxDist);   // what /doc/ask retrieves
         r.searchMs = ms(Clock::now() - t1);
-        for (const auto& [d, item] : hits) { r.ids.push_back(item.id); r.dists.push_back(d); }
+        Scored sc = score(q, hits, evidenceChunks[q.id], chunks);
+        r.ids = sc.ids;
+        r.dists = sc.dists;
 
         // Exact ranking over every chunk, for diagnosis and ANN agreement.
         std::vector<std::pair<float, int>> exact;
@@ -304,15 +420,10 @@ int main(int argc, char** argv) {
 
         if (q.answerable()) {
             const auto& ev = evidenceChunks[q.id];
-            std::vector<bool> isEvidence, isRelevantDoc;
-            for (int id : r.ids) {
-                isEvidence.push_back(ev.count(id) > 0);
-                isRelevantDoc.push_back(std::find(q.relevant.begin(), q.relevant.end(), chunks[id].docTitle) != q.relevant.end());
-            }
-            r.evidenceHit = std::find(isEvidence.begin(), isEvidence.end(), true) != isEvidence.end();
-            r.docHit = std::find(isRelevantDoc.begin(), isRelevantDoc.end(), true) != isRelevantDoc.end();
-            r.rr = rageval::reciprocalRank(isEvidence);
-            r.precision = rageval::precision(isRelevantDoc);
+            r.evidenceHit = sc.evidenceHit;
+            r.docHit = sc.docHit;
+            r.rr = sc.rr;
+            r.precision = sc.precision;
             for (size_t i = 0; i < exact.size(); i++) {
                 int id = exact[i].second;
                 if (ev.count(id) && r.fullRank == 0) {

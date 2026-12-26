@@ -783,6 +783,7 @@ You should see something similar to:
 2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
 2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 9 documents (11 chunks) | HNSW + KD-Tree + BruteForce
 2026-12-17T10:15:03.164Z INFO  [Main] chunking: 250 words, 30 overlap
+2026-12-17T10:15:03.164Z INFO  [Main] retrieval: top 3 chunks, max cosine distance 0.5
 2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
 ```
 
@@ -1167,8 +1168,8 @@ http://localhost:8080
 | `GET` | `/doc/count` | — | `{"documents": n, "chunks": m}` |
 | `DELETE` | `/doc/delete/:id` | — | Delete one chunk |
 | `POST` | `/doc/bulk-delete` | `{"ids":[chunk ids], "docIds":[document ids]}` | Delete many chunks/documents, all or nothing |
-| `POST` | `/doc/search` | `{"question":"...","k":3}` | Semantic document search |
-| `POST` | `/doc/ask` | `{"question":"...","k":3}` | RAG: retrieve + generate |
+| `POST` | `/doc/search` | `{"question":"...", "k":3, "maxDistance":0.5}` (both optional) | Semantic document search |
+| `POST` | `/doc/ask` | `{"question":"...", "k":3, "maxDistance":0.5}` (both optional) | RAG: retrieve + generate |
 | `GET` | `/status` | — | Ollama status and model information |
 
 ### Documents and Metadata
@@ -1206,6 +1207,21 @@ Text is split into windows of `chunkWords` words, each starting `chunkWords - ov
 $env:VF_CHUNK_WORDS = "120"; $env:VF_CHUNK_OVERLAP = "20"
 .\db.exe
 ```
+
+### Retrieval Settings (top-K and similarity threshold)
+
+`/doc/search` and `/doc/ask` retrieve up to `k` chunks whose **cosine distance** to the question is at most `maxDistance`: `0` means identical, larger means less similar. Chunks further away are left out, so a question about something no document covers gets no context, and `/doc/ask` answers from the model's own knowledge.
+
+- Server defaults: `k = 3`, `maxDistance = 0.5`, or the `VF_RAG_TOP_K` / `VF_RAG_MAX_DISTANCE` environment variables (invalid values are logged and ignored).
+- Per request: `"k"` and `"maxDistance"` in the body; both responses report the values used.
+- Limits: `k` 1–50; `maxDistance` greater than 0, at most 2.
+
+```powershell
+$env:VF_RAG_MAX_DISTANCE = "0.7"   # Sprint 4 behaviour: include weaker matches
+.\db.exe
+```
+
+The default was chosen with the evaluation harness (see [Retrieval Settings Results](#sprint-5-task-2-retrieval-settings)). Until Sprint 5 it was a fixed `0.7`, which in practice let off-topic chunks into almost every prompt. A different embedding model or very different documents can shift distances: re-run the sweep before relying on the default.
 
 ### Bulk Operations
 
@@ -1278,7 +1294,8 @@ Every endpoint returns JSON (`Content-Type: application/json`).
 | `embedding` | JSON array of exactly 16 finite numbers |
 | `metadata` | Non-empty string; `category` is an optional string |
 | `k` (vector search) | Integer from 1 to 1000 (default 5) |
-| `k` (documents) | Integer from 1 to 50 (default 3) |
+| `k` (documents) | Integer from 1 to 50 (default 3, or `VF_RAG_TOP_K`) |
+| `maxDistance` (documents) | Number greater than 0, at most 2 (default 0.5, or `VF_RAG_MAX_DISTANCE`) |
 | `metric` | `cosine` (default), `euclidean` or `manhattan` |
 | `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
 | `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
@@ -1332,6 +1349,9 @@ Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet 
 .\eval\run_eval.ps1 --no-generate                     # retrieval only (about 30 seconds)
 .\eval\run_eval.ps1 --k 5 --out eval/results/k5.json  # try a setting and save the results
 .\eval\run_eval.ps1 --help                            # all options (k, max-dist, chunking, seed, ...)
+
+# retrieval-only grid: one row per (k, max-dist) pair, questions embedded once
+.\eval\run_eval.ps1 --sweep-k 1,2,3,5 --sweep-max-dist 0.45,0.5,0.55,0.7
 ```
 
 The harness runs the server's own code: `chunkText` → `embed` → `DocumentDB::search` → `buildRagPrompt` (shared with `/doc/ask`) → `generate`. Generation uses temperature 0 and a fixed seed.
@@ -1380,10 +1400,36 @@ Recorded in `eval/results/baseline.json` with `k=3`, `max-dist=0.7`, `250/30` ch
 What this says about the current pipeline:
 
 - **Retrieval finds the right chunk** almost always, so most room for improvement is elsewhere.
-- **The 0.7 threshold filters nothing.** Correct chunks score at most 0.533 and off-topic questions' best matches at least 0.540, so a lower threshold could drop noise. The margin is thin, which is what Sprint 5 Task 2 will tune.
+- **The 0.7 threshold filters nothing.** Correct chunks score at most 0.533 and off-topic questions' best matches at least 0.540, so a lower threshold could drop noise. Sprint 5 Task 2 tuned this (below).
 - **Half the context is from the wrong document,** because with `k=3` most questions have only one relevant chunk.
 - **Generation dominates latency** (over 95% of end-to-end time).
 - **Answer accuracy is at its ceiling,** partly because the model knows the common-knowledge answers itself (the missed "rule of 72" chunk was still answered correctly). The 5 `private` questions guard against regressions; measuring improvements in answers needs a harder answer set.
+
+## Sprint 5 Task 2: Retrieval Settings
+
+The sweep (`eval/results/sweep-250-30.json`, k 1–5 × max distance 0.45–0.7) shows:
+
+| k | maxDist | Recall@k | Context precision | Unanswerable noise | Chunks per question |
+|---|---|---|---|---|---|
+| 3 | 0.70 (old default) | 97.5% | 52.5% | 100% | 3.00 |
+| 3 | 0.60 | 97.5% | 52.5% | 100% | 3.00 |
+| 3 | 0.55 | 97.5% | 62.1% | 50% | 2.43 |
+| **3** | **0.50 (new default)** | **97.5%** | **73.8%** | **0%** | 1.98 |
+| 3 | 0.45 | 97.5% | 81.6% | 0% | 1.75 (one answerable question gets no context) |
+| 2 | 0.70 | 97.5% | 65.0% | 100% | 2.00 |
+| 1 | 0.70 | 87.5% | 97.5% | 100% | 1.00 |
+
+- **0.5 is the lowest cutoff that costs nothing.** The same holds with `120/20` and `60/10` chunking. At 0.45 one answerable question gets no context, and with `60/10` chunking recall drops from 100% to 97.5%.
+- **k mostly trades precision for recall.** Above `k=2` recall does not rise on this dataset, but it has no questions needing two chunks, so `k` stays 3.
+- **Full run at 0.5** (`eval/results/task2-k3-d0.5.json`): recall and answer accuracy are unchanged (97.5%, 40/40). Off-topic answers got better:
+
+  | Question | Answer at 0.7 (irrelevant context in the prompt) | Answer at 0.5 (no context) |
+  |---|---|---|
+  | Who won the 2010 FIFA World Cup? | "There is no information about the 2010 FIFA World Cup in the text. Germany won…" (wrong) | "Spain won the 2010 FIFA World Cup, defeating Netherlands 1-0 in the final." |
+  | What is the capital of Australia? | "There is no information provided in the given texts about the capital of Australia." | "Canberra." |
+
+  Shorter prompts also made generation faster in this run (p50 4.3 s → 2.8 s), though latency varies between runs.
+- **Caveats:** the 0.05 margin either side of 0.5 comes from 44 questions written for this project. Re-tune after changing the embedding model or adding very different documents.
 
 **Reproducibility:** retrieval metrics are identical between runs (embeddings are deterministic). Answers are nearly identical: 43 of 44 matched word for word in a repeat run, because Ollama does not guarantee bit-identical output even at temperature 0. Latency varies with machine load; the first run after Ollama starts can be much slower.
 

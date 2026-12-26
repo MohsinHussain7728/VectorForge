@@ -100,14 +100,14 @@ struct App {
     int port = 0;
 
     // ollamaPort = 0 -> use the mock; otherwise point at that port (e.g. a dead one).
-    explicit App(int ollamaPort = 0) {
+    explicit App(int ollamaPort = 0, RetrievalConfig retrieval = RetrievalConfig()) {
         CHECK(storage.open(dbPath));
         CHECK(storage.initializeSchema());
         db = std::make_unique<VectorDB>(DIMS, &storage);
         docDB = std::make_unique<DocumentDB>(&storage);
         ollama = std::make_unique<OllamaClient>("127.0.0.1", ollamaPort ? ollamaPort : mock.port);
         registerDemoRoutes(svr, *db, DIMS);
-        registerDocumentRoutes(svr, *docDB, *ollama);
+        registerDocumentRoutes(svr, *docDB, *ollama, ChunkConfig(), retrieval);
         registerServerRoutes(svr, *db, *docDB, *ollama, DIMS, &storage);
         port = svr.bind_to_any_port("127.0.0.1");
         th = std::thread([this] { svr.listen_after_bind(); });
@@ -894,4 +894,70 @@ TEST(ollama_generate_options_only_when_set) {
     CHECK_EQ(withOpts["options"]["temperature"].get<double>(), 0.0);
     CHECK(withOpts["options"]["seed"].is_number_integer());
     CHECK_EQ(withOpts["options"]["seed"].get<int>(), 42);
+}
+
+// ── Sprint 5: retrieval settings ────────────────────────────────────
+// Mock embeddings are letter frequencies plus a constant: "aaaa" vs "zzzz"
+// is cosine distance 1 - 1/17 = 0.94, so 0.5 or 0.7 separates them and 1.0 does not.
+
+static std::vector<int> contextIds(const httplib::Result& r) {
+    // Keep the parsed body alive: iterating Json::parse(...)["contexts"]
+    // directly would read a destroyed temporary.
+    Json parsed = Json::parse(r->body);
+    std::vector<int> ids;
+    for (const auto& c : parsed["contexts"]) ids.push_back(c["id"].get<int>());
+    return ids;
+}
+
+TEST(api_doc_search_max_distance_per_request) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    app.post("/doc/insert", "{\"title\":\"Z\",\"text\":\"zzzz\"}");
+
+    auto def = app.post("/doc/search", "{\"question\":\"aaaa\"}");
+    CHECK_EQ(dumpJson(Json(contextIds(def))), std::string("[1]"));   // default 0.5 drops Z
+    Json d = Json::parse(def->body);
+    CHECK_EQ(d["k"].get<int>(), 3);
+    CHECK_EQ(d["maxDistance"].get<double>(), 0.5);
+
+    auto wide = app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":1}");
+    CHECK_EQ(dumpJson(Json(contextIds(wide))), std::string("[1,2]"));
+    CHECK_EQ(Json::parse(wide->body)["maxDistance"].get<double>(), 1.0);
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":2}")))), std::string("[1,2]"));
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":1,\"k\":1}")))), std::string("[1]"));
+    CHECK(contextIds(app.post("/doc/search", "{\"question\":\"bbbb\",\"maxDistance\":0.01}")).empty());
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":0.7}")))), std::string("[1]"));
+
+    auto ask = app.post("/doc/ask", "{\"question\":\"aaaa\",\"maxDistance\":1,\"k\":2}");
+    CHECK_EQ(ask->status, 200);
+    Json a = Json::parse(ask->body);
+    CHECK_EQ(a["contexts"].size(), 2u);
+    CHECK_EQ(a["k"].get<int>(), 2);
+    CHECK_EQ(a["maxDistance"].get<double>(), 1.0);
+}
+
+TEST(api_doc_search_server_default_retrieval) {
+    App app(0, RetrievalConfig{1, 1.0f});
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    app.post("/doc/insert", "{\"title\":\"Z\",\"text\":\"zzzz\"}");
+    auto r = app.post("/doc/search", "{\"question\":\"zzzz\"}");
+    CHECK_EQ(dumpJson(Json(contextIds(r))), std::string("[2]"));   // server default k=1
+    CHECK_EQ(Json::parse(r->body)["k"].get<int>(), 1);
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"zzzz\",\"k\":5}")))), std::string("[2,1]"));
+}
+
+TEST(api_doc_search_rejects_bad_retrieval_settings) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    for (const char* extra : {"\"k\":0", "\"k\":51", "\"k\":\"3\"", "\"k\":2.5",
+                              "\"maxDistance\":0", "\"maxDistance\":-0.5", "\"maxDistance\":2.01",
+                              "\"maxDistance\":\"0.5\"", "\"maxDistance\":true", "\"maxDistance\":1e300",
+                              "\"maxDistance\":[0.5]"}) {
+        std::string body = std::string("{\"question\":\"aaaa\",") + extra + "}";
+        checkError(app.post("/doc/search", body), 400, "invalid_argument", body);
+        checkError(app.post("/doc/ask", body), 400, "invalid_argument", body);
+    }
+    CHECK(has(app.post("/doc/search", "{\"question\":\"a\",\"maxDistance\":3}"), "at most 2"));
+    CHECK(has(app.post("/doc/search", "{\"question\":\"a\",\"k\":99}"), "from 1 to 50"));
+    CHECK_EQ(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":null}")->status, 200);   // null = default
 }

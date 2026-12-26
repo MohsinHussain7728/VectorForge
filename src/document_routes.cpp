@@ -6,7 +6,6 @@
 
 #include <algorithm>
 
-static const int kMaxDocK = 50;
 static const int kMaxBulkDelete = 1000;
 static const size_t kMaxSourceTypeLen = 32;
 static const size_t kMaxFileNameLen = 255;
@@ -37,10 +36,11 @@ static bool rejectDimMismatch(DocumentDB &docDB, size_t embDims, httplib::Respon
     return true;
 }
 
-// Validates {"question":"...","k":n} for /doc/search and /doc/ask;
-// on error sends 400 and returns false.
-static bool parseQuestion(const httplib::Request &req, std::string &question, int &k,
-                          httplib::Response &res)
+// Validates {"question":"...", optional "k":n, "maxDistance":d} for
+// /doc/search and /doc/ask; unset values come from `defaults`.
+// On error sends 400 and returns false.
+static bool parseQuestion(const httplib::Request &req, const RetrievalConfig &defaults,
+                          std::string &question, RetrievalConfig &cfg, httplib::Response &res)
 {
     Json body;
     if (!parseJsonBody(req, res, body))
@@ -50,10 +50,18 @@ static bool parseQuestion(const httplib::Request &req, std::string &question, in
         sendError(res, 400, err::InvalidArgument, "need \"question\" (non-empty string)");
         return false;
     }
-    k = 3;
-    auto st = getInt(body, "k", k);
-    if (st == FieldStatus::Invalid || (st == FieldStatus::Ok && (k < 1 || k > kMaxDocK))) {
-        sendError(res, 400, err::InvalidArgument, "\"k\" must be an integer from 1 to " + std::to_string(kMaxDocK));
+    // A value of the wrong type is turned into an out-of-range one, so the
+    // check below reports every problem with the same message.
+    cfg = defaults;
+    if (getInt(body, "k", cfg.k) == FieldStatus::Invalid)
+        cfg.k = 0;
+    double maxDistance = cfg.maxDistance;
+    if (getNumber(body, "maxDistance", maxDistance) == FieldStatus::Invalid)
+        maxDistance = -1;
+    cfg.maxDistance = static_cast<float>(maxDistance);
+    std::string why;
+    if (!validateRetrievalConfig(cfg, &why)) {
+        sendError(res, 400, err::InvalidArgument, why);
         return false;
     }
     return true;
@@ -75,10 +83,12 @@ void registerDocumentRoutes(
     httplib::Server &svr,
     DocumentDB &docDB,
     OllamaClient &ollama,
-    const ChunkConfig &chunkDefaults)
+    const ChunkConfig &chunkDefaults,
+    const RetrievalConfig &retrievalDefaults)
 {
-    // Copied: the handlers outlive this call (chunkDefaults may be a temporary).
+    // Copied: the handlers outlive this call (the arguments may be temporaries).
     const ChunkConfig defaults = chunkDefaults;
+    const RetrievalConfig retrieval = retrievalDefaults;
 
     // POST /doc/insert  {"title":"...","text":"...",
     //                    optional: "sourceType","originalFile","chunkWords","overlapWords"}
@@ -291,14 +301,14 @@ void registerDocumentRoutes(
         res.set_header("X-Total-Count", std::to_string(all.size()));
         sendJson(res, docs); });
 
-    // POST /doc/search {"question":"...","k":3}
+    // POST /doc/search {"question":"...", optional "k":3, "maxDistance":0.7}
     // Fast retrieval for the UI visualizer
-    svr.Post("/doc/search", [&](const httplib::Request &req, httplib::Response &res)
+    svr.Post("/doc/search", [&, retrieval](const httplib::Request &req, httplib::Response &res)
              {
         cors(res);
         std::string question;
-        int k;
-        if (!parseQuestion(req, question, k, res))
+        RetrievalConfig cfg;
+        if (!parseQuestion(req, retrieval, question, cfg, res))
             return;
 
         std::vector<float> qEmb;
@@ -308,22 +318,24 @@ void registerDocumentRoutes(
             return;
 
         Json contexts = Json::array();
-        for (auto &[dist, doc] : docDB.search(qEmb, k))
+        for (auto &[dist, doc] : docDB.search(qEmb, cfg.k, cfg.maxDistance))
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
                                 {"distance", roundTo(dist, 4)},
                                 {"docId", doc.docId},
                                 {"docTitle", doc.docTitle}});
-        sendJson(res, {{"contexts", contexts}}); });
+        sendJson(res, {{"contexts", contexts},
+                       {"k", cfg.k},
+                       {"maxDistance", roundTo(cfg.maxDistance, 4)}}); });
 
-    // POST /doc/ask  {"question":"...","k":3}
+    // POST /doc/ask  {"question":"...", optional "k":3, "maxDistance":0.7}
     // Full RAG pipeline: embed → retrieve → generate
-    svr.Post("/doc/ask", [&](const httplib::Request &req, httplib::Response &res)
+    svr.Post("/doc/ask", [&, retrieval](const httplib::Request &req, httplib::Response &res)
              {
         cors(res);
         std::string question;
-        int k;
-        if (!parseQuestion(req, question, k, res))
+        RetrievalConfig cfg;
+        if (!parseQuestion(req, retrieval, question, cfg, res))
             return;
 
         // Step 1: embed the question
@@ -334,7 +346,7 @@ void registerDocumentRoutes(
         // Step 2: retrieve top-k relevant chunks
         if (rejectDimMismatch(docDB, qEmb.size(), res))
             return;
-        auto hits = docDB.search(qEmb, k);
+        auto hits = docDB.search(qEmb, cfg.k, cfg.maxDistance);
 
         // Step 3: build prompt
         std::string prompt = buildRagPrompt(question, hits);
@@ -359,5 +371,7 @@ void registerDocumentRoutes(
         sendJson(res, {{"answer", answer},
                        {"model", ollama.genModel},
                        {"contexts", contexts},
-                       {"docCount", docDB.size()}}); });
+                       {"docCount", docDB.size()},
+                       {"k", cfg.k},
+                       {"maxDistance", roundTo(cfg.maxDistance, 4)}}); });
 }
