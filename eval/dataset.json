@@ -1,0 +1,583 @@
+{
+  "name": "vectorforge-rag-v1",
+  "description": "Original documents and labelled questions for measuring VectorForge retrieval and RAG answers. 'evidence' must appear in the chunk that answers the question; 'expect' terms must appear in the generated answer (case-insensitive, '|' separates alternatives). Questions with no relevant document should ideally retrieve nothing.",
+  "documents": [
+    {
+      "title": "Photosynthesis",
+      "sourceType": "text",
+      "topic": "biology",
+      "text": "Photosynthesis is the process by which green plants, algae and some bacteria turn light energy into chemical energy. It takes place mainly in the chloroplasts of leaf cells, where the pigment chlorophyll absorbs red and blue light and reflects green light, which is why leaves look green. In the light-dependent reactions, water molecules are split, releasing oxygen as a by-product and producing ATP and NADPH. In the Calvin cycle, which does not need light directly, the enzyme RuBisCO fixes carbon dioxide from the air into sugars using that ATP and NADPH. The overall result is that six molecules of carbon dioxide and six of water become one molecule of glucose and six molecules of oxygen."
+    },
+    {
+      "title": "Cellular Respiration",
+      "sourceType": "text",
+      "topic": "biology",
+      "text": "Cellular respiration is how cells release the energy stored in glucose. It begins with glycolysis in the cytoplasm, which splits one glucose molecule into two molecules of pyruvate and yields a small amount of ATP. When oxygen is available, pyruvate enters the mitochondria, where the Krebs cycle and the electron transport chain extract far more energy. Oxygen is the final electron acceptor in that chain and combines with hydrogen to form water. Aerobic respiration produces roughly 30 to 32 ATP per glucose molecule. Without oxygen, cells fall back on fermentation: human muscle cells make lactic acid, while yeast produces ethanol and carbon dioxide, the reaction bakers and brewers rely on."
+    },
+    {
+      "title": "TCP Connections",
+      "sourceType": "text",
+      "topic": "networking",
+      "text": "The Transmission Control Protocol (TCP) provides reliable, ordered delivery of a byte stream between two hosts. Before any data is sent, a connection is opened with a three-way handshake: the client sends a SYN segment with its initial sequence number, the server answers with SYN-ACK carrying its own sequence number, and the client replies with ACK. Every byte is numbered, and the receiver acknowledges what it has received; segments that are not acknowledged before the retransmission timeout are sent again. Flow control uses a sliding window advertised by the receiver so a fast sender cannot overwhelm a slow receiver. Congestion control algorithms such as slow start and congestion avoidance grow the sending rate until packet loss suggests the network is overloaded, then cut it back. A connection is closed with FIN segments sent by each side."
+    },
+    {
+      "title": "UDP and DNS",
+      "sourceType": "text",
+      "topic": "networking",
+      "text": "The User Datagram Protocol (UDP) sends independent messages called datagrams with no handshake, no acknowledgements and no guarantee of order or delivery. Its header is only 8 bytes, which keeps latency low, so it suits video calls, online games and other traffic where a late packet is useless anyway. The Domain Name System is one of the best-known users of UDP: a DNS resolver sends a query for a name such as example.com to port 53 and usually receives the answer in a single datagram. Resolvers cache answers for the time-to-live set by the domain owner. If a response is too large for one datagram, DNS falls back to TCP."
+    },
+    {
+      "title": "The Water Cycle",
+      "sourceType": "text",
+      "topic": "earth science",
+      "text": "The water cycle describes how water moves continuously between the oceans, the air and the land. Heat from the Sun causes evaporation from seas, lakes and rivers, and plants release water vapour through their leaves in a process called transpiration. As moist air rises it cools, and the vapour condenses around tiny particles of dust to form clouds. When droplets grow heavy enough they fall as precipitation: rain, snow, sleet or hail. Some of that water runs off into streams and rivers, some soaks into the ground to recharge aquifers as groundwater, and some is stored for long periods in glaciers and ice caps. Eventually most of it returns to the ocean and the cycle begins again."
+    },
+    {
+      "title": "Plate Tectonics and Volcanoes",
+      "sourceType": "text",
+      "topic": "earth science",
+      "text": "The Earth's outer shell, the lithosphere, is broken into large tectonic plates that float on the softer asthenosphere and move a few centimetres per year, roughly as fast as fingernails grow. At divergent boundaries, such as the Mid-Atlantic Ridge, plates move apart and magma rises to form new oceanic crust. At convergent boundaries one plate can be forced beneath another in a process called subduction; the descending plate melts and feeds chains of explosive volcanoes, like those around the Pacific Ring of Fire. Hotspot volcanoes, such as the islands of Hawaii, form instead over plumes of hot mantle far from plate edges and tend to produce runny basaltic lava. Earthquakes are most common along transform boundaries, where plates slide past each other, as along the San Andreas Fault."
+    },
+    {
+      "title": "History of the Printing Press",
+      "sourceType": "text",
+      "topic": "history",
+      "text": "Long before Europe, printing with movable type was invented in China. Around 1040, during the Song dynasty, the craftsman Bi Sheng made individual characters from baked clay, set them in an iron frame and printed from them. Because Chinese writing uses thousands of characters, wooden blocks carved with whole pages remained more practical for most books. In Korea, metal movable type was used by the thirteenth century, and the Buddhist text known as the Jikji, printed in 1377, is the oldest surviving book printed with metal type.\n\nIn Europe, Johannes Gutenberg, a goldsmith from Mainz, developed his printing system around 1440. His key invention was a hand mould that could cast large numbers of identical letters quickly from an alloy of lead, tin and antimony, which melted at a low temperature and cooled without shrinking. He combined this type with an oil-based ink that stuck to metal far better than the water-based inks used for woodblocks, and with a screw press adapted from the presses used to make wine and olive oil. Together these made it possible to print clean pages quickly and repeatedly.\n\nGutenberg's most famous work is the Bible he completed around 1455. It was printed in two columns of 42 lines each, so it is often called the 42-line Bible. Historians estimate that about 180 copies were made, some on paper and some on vellum, and fewer than fifty survive today, many of them incomplete. The project was expensive, and Gutenberg lost control of his workshop to his financial backer, Johann Fust, after a lawsuit over unpaid loans.\n\nThe new technology spread with remarkable speed. Printers trained in Mainz carried it to other German cities, then to Italy, where a press was working near Rome by 1465, and to Venice by 1469. By 1500 there were presses in more than two hundred European towns, and they had produced perhaps twenty million volumes. These early printed books, made before 1501, are known as incunabula, from the Latin word for cradle.\n\nVenice became the capital of European printing. There Aldus Manutius founded the Aldine Press in the 1490s and published compact editions of Greek and Latin classics. He introduced the small octavo format, a book that could be carried in a pocket, and commissioned the first italic typeface, cut by the punchcutter Francesco Griffo, which saved space on the page.\n\nThe consequences were profound. Books became cheaper, so far more people could own them and learn to read. Identical copies meant that scholars in different cities could refer to the same page and correct the same errors, which helped the growth of science. Printed pamphlets also allowed new ideas to spread before authorities could suppress them: Martin Luther's writings, printed in huge numbers after 1517, carried the Protestant Reformation across Germany within a few years. Many historians therefore count the printing press among the most important inventions of the last thousand years."
+    },
+    {
+      "title": "Sourdough Baking Guide",
+      "sourceType": "text",
+      "topic": "cooking",
+      "text": "A sourdough starter is a mixture of flour and water in which wild yeast and lactic acid bacteria live together. To begin one, stir equal weights of wholemeal flour and water in a jar, cover it loosely and keep it somewhere warm. Each day, discard most of the mixture and feed what is left with fresh flour and water, typically in a ratio of one part starter, one part flour and one part water by weight. After five to ten days the starter should rise reliably, doubling in volume within four to eight hours of a feed, and smell pleasantly sour. The bacteria produce lactic and acetic acids, which give the bread its tangy flavour and help it keep longer, while the yeast produces the carbon dioxide that makes the dough rise.\n\nA basic loaf uses 500 grams of bread flour, 350 grams of water, 100 grams of active starter and 10 grams of salt. The ratio of water to flour is called hydration; this recipe is 70 percent hydration, which gives an open crumb while staying manageable for beginners. Many bakers start with an autolyse: mixing just the flour and water and letting them rest for thirty minutes to an hour before adding the starter and salt. During this rest the flour absorbs the water fully and gluten begins to form without any kneading.\n\nNext comes bulk fermentation, when the whole mass of dough rises in one bowl. At a room temperature of about 24 degrees Celsius it usually takes four to six hours. Instead of kneading, the baker performs a set of stretch and folds every thirty minutes during the first two hours: grabbing one side of the dough, stretching it upward and folding it over the rest, then turning the bowl and repeating. This builds strength in the gluten network. Bulk fermentation is finished when the dough has grown by roughly half, feels airy and shows bubbles on its surface and sides.\n\nThe dough is then tipped onto the counter, pre-shaped into a loose round and left to rest for twenty minutes, before final shaping into a tight boule or an oval batard. The shaped loaf goes into a floured proofing basket, called a banneton, seam side up. Most bakers then give it a cold retard, leaving it in the refrigerator for twelve to sixteen hours overnight. The cold slows the yeast but lets the bacteria keep working, which deepens the flavour and makes the firm, chilled dough much easier to score.\n\nTo bake, heat the oven with a cast-iron Dutch oven inside to 250 degrees Celsius. Turn the loaf out onto baking paper, slash the top with a razor blade so it can expand, and lower it into the hot pot. Bake for twenty minutes with the lid on, so the steam trapped inside keeps the crust soft while the loaf springs up, then remove the lid, lower the heat to 230 degrees and bake for another twenty to twenty-five minutes until the crust is deep brown. The loaf is done when it sounds hollow when tapped underneath or reaches an internal temperature of about 96 degrees Celsius. Let it cool for at least an hour before cutting, because the inside is still setting."
+    },
+    {
+      "title": "HNSW Vector Search",
+      "sourceType": "text",
+      "topic": "computing",
+      "text": "Hierarchical Navigable Small World (HNSW) is a graph-based algorithm for approximate nearest neighbour search in high-dimensional vector spaces. Every vector is a node, connected by edges to a small number of close neighbours. The graph is built in several layers: the bottom layer contains every node, and each higher layer contains an exponentially smaller random subset, much like the express lanes of a skip list. A search starts at an entry point in the top layer, greedily moves to whichever neighbour is closest to the query, and drops down a layer whenever no neighbour is closer. On the bottom layer it keeps a candidate list of size ef and returns the best k results. The parameter M limits how many neighbours each node keeps, and ef_construction controls how carefully neighbours are chosen while inserting. Larger values improve recall at the cost of memory and build time. Unlike a KD-tree, which degrades towards a linear scan as dimensions grow, HNSW stays fast for embeddings with hundreds of dimensions."
+    },
+    {
+      "title": "Project Kestrel Team Handbook",
+      "sourceType": "text",
+      "topic": "internal",
+      "text": "This handbook covers working practices for Project Kestrel, a fictional internal team used as an example. The on-call rotation changes over every Tuesday at 10:00, and the outgoing engineer must hand over open incidents in the team channel before leaving. Purchases under 150 euros can be made without approval; anything more expensive needs written sign-off from the operations lead. Production deployments are frozen from 20 December to 3 January each year, and only security fixes may be released during the freeze. All changes are tested first on the staging server, which is named heron-02, and every deployment must be announced at least one hour in advance. Database backups run nightly at 02:30 and are kept for 35 days before they are deleted. Severity 1 incidents must be acknowledged within 5 minutes and get a written post-mortem within five working days."
+    },
+    {
+      "title": "Compound Interest",
+      "sourceType": "text",
+      "topic": "finance",
+      "text": "Compound interest means earning interest not only on the money you originally saved but also on the interest it has already earned. If you invest 1,000 dollars at 5 percent a year, you have 1,050 dollars after the first year; in the second year the 5 percent is applied to 1,050, giving 1,102.50. The longer the money is left alone, the faster it grows, which is why starting to save early matters so much. A handy shortcut is the rule of 72: divide 72 by the annual interest rate to estimate how many years it takes for an investment to double. At 6 percent, money doubles in about 12 years. The same effect works against you with debt: unpaid credit card balances compound too, often at rates above 20 percent a year."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q01",
+      "question": "What gas do plants release when they make sugar from sunlight?",
+      "kind": "direct",
+      "relevant": [
+        "Photosynthesis"
+      ],
+      "evidence": "releasing oxygen",
+      "expect": [
+        "oxygen"
+      ]
+    },
+    {
+      "id": "q02",
+      "question": "Which enzyme fixes carbon dioxide in the Calvin cycle?",
+      "kind": "direct",
+      "relevant": [
+        "Photosynthesis"
+      ],
+      "evidence": "RuBisCO",
+      "expect": [
+        "rubisco"
+      ]
+    },
+    {
+      "id": "q03",
+      "question": "Why do leaves look green?",
+      "kind": "direct",
+      "relevant": [
+        "Photosynthesis"
+      ],
+      "evidence": "reflects green light",
+      "expect": [
+        "chlorophyll"
+      ]
+    },
+    {
+      "id": "q04",
+      "question": "Where in the cell does glycolysis happen?",
+      "kind": "direct",
+      "relevant": [
+        "Cellular Respiration"
+      ],
+      "evidence": "glycolysis in the cytoplasm",
+      "expect": [
+        "cytoplasm"
+      ]
+    },
+    {
+      "id": "q05",
+      "question": "How many ATP does aerobic respiration yield from one glucose molecule?",
+      "kind": "direct",
+      "relevant": [
+        "Cellular Respiration"
+      ],
+      "evidence": "30 to 32 ATP",
+      "expect": [
+        "30|32"
+      ]
+    },
+    {
+      "id": "q06",
+      "question": "What do human muscles produce when they run out of oxygen?",
+      "kind": "direct",
+      "relevant": [
+        "Cellular Respiration"
+      ],
+      "evidence": "muscle cells make lactic acid",
+      "expect": [
+        "lactic acid"
+      ]
+    },
+    {
+      "id": "q07",
+      "question": "What are the three messages used to open a TCP connection?",
+      "kind": "direct",
+      "relevant": [
+        "TCP Connections"
+      ],
+      "evidence": "three-way handshake",
+      "expect": [
+        "SYN",
+        "ACK"
+      ]
+    },
+    {
+      "id": "q08",
+      "question": "How does TCP stop a fast sender from overwhelming a slow receiver?",
+      "kind": "direct",
+      "relevant": [
+        "TCP Connections"
+      ],
+      "evidence": "sliding window",
+      "expect": [
+        "window"
+      ]
+    },
+    {
+      "id": "q09",
+      "question": "What happens to a TCP segment that is never acknowledged?",
+      "kind": "direct",
+      "relevant": [
+        "TCP Connections"
+      ],
+      "evidence": "retransmission timeout",
+      "expect": [
+        "retransmi|resen|sent again"
+      ]
+    },
+    {
+      "id": "q10",
+      "question": "Which port does DNS use?",
+      "kind": "direct",
+      "relevant": [
+        "UDP and DNS"
+      ],
+      "evidence": "port 53",
+      "expect": [
+        "53"
+      ]
+    },
+    {
+      "id": "q11",
+      "question": "Why is UDP preferred for online games and video calls?",
+      "kind": "direct",
+      "relevant": [
+        "UDP and DNS"
+      ],
+      "evidence": "keeps latency low",
+      "expect": [
+        "latency|delay|fast"
+      ]
+    },
+    {
+      "id": "q12",
+      "question": "What does DNS do when an answer does not fit in one datagram?",
+      "kind": "direct",
+      "relevant": [
+        "UDP and DNS"
+      ],
+      "evidence": "falls back to TCP",
+      "expect": [
+        "TCP"
+      ]
+    },
+    {
+      "id": "q13",
+      "question": "What is it called when plants give off water vapour?",
+      "kind": "direct",
+      "relevant": [
+        "The Water Cycle"
+      ],
+      "evidence": "transpiration",
+      "expect": [
+        "transpiration"
+      ]
+    },
+    {
+      "id": "q14",
+      "question": "How do clouds form?",
+      "kind": "direct",
+      "relevant": [
+        "The Water Cycle"
+      ],
+      "evidence": "condenses around tiny particles",
+      "expect": [
+        "condens"
+      ]
+    },
+    {
+      "id": "q15",
+      "question": "How fast do tectonic plates move?",
+      "kind": "direct",
+      "relevant": [
+        "Plate Tectonics and Volcanoes"
+      ],
+      "evidence": "a few centimetres per year",
+      "expect": [
+        "centimet|cm"
+      ]
+    },
+    {
+      "id": "q16",
+      "question": "Why are there so many volcanoes around the Pacific Ocean?",
+      "kind": "direct",
+      "relevant": [
+        "Plate Tectonics and Volcanoes"
+      ],
+      "evidence": "subduction",
+      "expect": [
+        "subduct"
+      ]
+    },
+    {
+      "id": "q17",
+      "question": "How did the Hawaiian islands form?",
+      "kind": "direct",
+      "relevant": [
+        "Plate Tectonics and Volcanoes"
+      ],
+      "evidence": "Hotspot volcanoes",
+      "expect": [
+        "hotspot|hot spot|plume"
+      ]
+    },
+    {
+      "id": "q18",
+      "question": "Who invented movable type in China and what was it made of?",
+      "kind": "direct",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "evidence": "Bi Sheng",
+      "expect": [
+        "Bi Sheng",
+        "clay"
+      ]
+    },
+    {
+      "id": "q19",
+      "question": "Which metals were used in Gutenberg's type?",
+      "kind": "direct",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "evidence": "lead, tin and antimony",
+      "expect": [
+        "lead",
+        "tin",
+        "antimony"
+      ]
+    },
+    {
+      "id": "q20",
+      "question": "How many copies of the Gutenberg Bible were printed?",
+      "kind": "direct",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "evidence": "about 180 copies",
+      "expect": [
+        "180"
+      ]
+    },
+    {
+      "id": "q21",
+      "question": "What are incunabula?",
+      "kind": "direct",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "evidence": "known as incunabula",
+      "expect": [
+        "1501|1500|fifteenth|15th"
+      ]
+    },
+    {
+      "id": "q22",
+      "question": "Who cut the first italic typeface?",
+      "kind": "direct",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "evidence": "Francesco Griffo",
+      "expect": [
+        "Griffo"
+      ]
+    },
+    {
+      "id": "q23",
+      "question": "How did printing help the Protestant Reformation spread?",
+      "kind": "direct",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "evidence": "Martin Luther",
+      "expect": [
+        "Luther"
+      ]
+    },
+    {
+      "id": "q24",
+      "question": "How should I feed a sourdough starter, and in what ratio?",
+      "kind": "direct",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "one part starter, one part flour and one part water",
+      "expect": [
+        "1:1:1|equal|one part"
+      ]
+    },
+    {
+      "id": "q25",
+      "question": "What is the hydration of a dough made with 500 g of flour and 350 g of water?",
+      "kind": "direct",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "70 percent hydration",
+      "expect": [
+        "70"
+      ]
+    },
+    {
+      "id": "q26",
+      "question": "What is an autolyse in bread making?",
+      "kind": "direct",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "Many bakers start with an autolyse",
+      "expect": [
+        "flour and water|water and flour|flour with water"
+      ]
+    },
+    {
+      "id": "q27",
+      "question": "How long does bulk fermentation take?",
+      "kind": "direct",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "four to six hours",
+      "expect": [
+        "4|four"
+      ]
+    },
+    {
+      "id": "q28",
+      "question": "Why put shaped sourdough in the fridge overnight?",
+      "kind": "direct",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "cold retard",
+      "expect": [
+        "flavo"
+      ]
+    },
+    {
+      "id": "q29",
+      "question": "At what temperature should sourdough be baked in a Dutch oven?",
+      "kind": "direct",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "250 degrees Celsius",
+      "expect": [
+        "250"
+      ]
+    },
+    {
+      "id": "q30",
+      "question": "What does the M parameter control in HNSW?",
+      "kind": "direct",
+      "relevant": [
+        "HNSW Vector Search"
+      ],
+      "evidence": "The parameter M limits",
+      "expect": [
+        "neighbo"
+      ]
+    },
+    {
+      "id": "q31",
+      "question": "Why is HNSW better than a KD-tree for high-dimensional embeddings?",
+      "kind": "direct",
+      "relevant": [
+        "HNSW Vector Search"
+      ],
+      "evidence": "Unlike a KD-tree",
+      "expect": [
+        "dimension"
+      ]
+    },
+    {
+      "id": "q32",
+      "question": "How long does it take money to double at 6 percent interest?",
+      "kind": "direct",
+      "relevant": [
+        "Compound Interest"
+      ],
+      "evidence": "At 6 percent, money doubles in about 12 years",
+      "expect": [
+        "12"
+      ]
+    },
+    {
+      "id": "q33",
+      "question": "What is the rule of 72?",
+      "kind": "direct",
+      "relevant": [
+        "Compound Interest"
+      ],
+      "evidence": "divide 72 by the annual interest rate",
+      "expect": [
+        "72"
+      ]
+    },
+    {
+      "id": "q34",
+      "question": "How do green leaves turn sunshine into food?",
+      "kind": "paraphrase",
+      "relevant": [
+        "Photosynthesis"
+      ],
+      "evidence": "chloroplasts",
+      "expect": [
+        "chlorophyll|chloroplast|photosynthesis"
+      ]
+    },
+    {
+      "id": "q35",
+      "question": "Why does my homemade bread taste tangy?",
+      "kind": "paraphrase",
+      "relevant": [
+        "Sourdough Baking Guide"
+      ],
+      "evidence": "lactic and acetic acids",
+      "expect": [
+        "acid"
+      ]
+    },
+    {
+      "id": "q40",
+      "question": "When does the Project Kestrel on-call rotation change over?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "every Tuesday at 10:00",
+      "expect": [
+        "Tuesday"
+      ]
+    },
+    {
+      "id": "q41",
+      "question": "How much can a Project Kestrel engineer spend without approval?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "under 150 euros",
+      "expect": [
+        "150"
+      ]
+    },
+    {
+      "id": "q42",
+      "question": "When are Project Kestrel production deployments frozen?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "20 December to 3 January",
+      "expect": [
+        "20",
+        "3"
+      ]
+    },
+    {
+      "id": "q43",
+      "question": "What is the name of the Kestrel staging server?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "heron-02",
+      "expect": [
+        "heron-02|heron 02"
+      ]
+    },
+    {
+      "id": "q44",
+      "question": "How long does Project Kestrel keep database backups?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "kept for 35 days",
+      "expect": [
+        "35"
+      ]
+    },
+    {
+      "id": "q36",
+      "question": "Who won the 2010 FIFA World Cup?",
+      "kind": "unanswerable",
+      "relevant": []
+    },
+    {
+      "id": "q37",
+      "question": "What is the capital of Australia?",
+      "kind": "unanswerable",
+      "relevant": []
+    },
+    {
+      "id": "q38",
+      "question": "How do I change a flat car tyre?",
+      "kind": "unanswerable",
+      "relevant": []
+    },
+    {
+      "id": "q39",
+      "question": "Who wrote the novel Pride and Prejudice?",
+      "kind": "unanswerable",
+      "relevant": []
+    }
+  ]
+}

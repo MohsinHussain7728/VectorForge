@@ -589,6 +589,7 @@ VectorForge/
 │   ├── kdtree.h
 │   ├── logger.h
 │   ├── ollama_client.h
+│   ├── rag.h
 │   ├── server_routes.h
 │   ├── storage_manager.h
 │   ├── vector_db.h
@@ -607,6 +608,7 @@ VectorForge/
 │   ├── kdtree.cpp
 │   ├── logger.cpp
 │   ├── ollama_client.cpp
+│   ├── rag.cpp
 │   ├── server_routes.cpp
 │   ├── storage_manager.cpp
 │   └── vector_db.cpp
@@ -623,7 +625,16 @@ VectorForge/
 │   ├── test_main.cpp
 │   ├── test_core.cpp
 │   ├── test_storage.cpp
-│   └── test_api.cpp
+│   ├── test_api.cpp
+│   └── test_eval.cpp
+│
+├── eval/
+│   ├── run_eval.ps1
+│   ├── rag_eval.cpp
+│   ├── rag_metrics.h
+│   ├── dataset.json
+│   └── results/
+│       └── baseline.json
 │
 └── third_party/
     ├── nlohmann/
@@ -1312,6 +1323,72 @@ Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet 
 
 ---
 
+# Evaluating RAG Quality
+
+`eval/` measures how well the document pipeline retrieves and answers, so changes to retrieval, prompts or chunking can be compared with numbers instead of impressions. Unlike the tests, it needs Ollama running with both models. It never touches `data/vectorforge.db`: documents are loaded into an in-memory database.
+
+```powershell
+.\eval\run_eval.ps1                                   # full run (about 3-4 minutes)
+.\eval\run_eval.ps1 --no-generate                     # retrieval only (about 30 seconds)
+.\eval\run_eval.ps1 --k 5 --out eval/results/k5.json  # try a setting and save the results
+.\eval\run_eval.ps1 --help                            # all options (k, max-dist, chunking, seed, ...)
+```
+
+The harness runs the server's own code: `chunkText` → `embed` → `DocumentDB::search` → `buildRagPrompt` (shared with `/doc/ask`) → `generate`. Generation uses temperature 0 and a fixed seed.
+
+**Dataset** (`eval/dataset.json`): 11 original documents, two of them long enough to be split into chunks, with deliberate near-misses (photosynthesis vs respiration, TCP vs UDP). It has 44 questions:
+
+| Kind | Count | Purpose |
+|---|---|---|
+| `direct` | 33 | Ask about a fact in one document |
+| `paraphrase` | 2 | Share few words with the source text |
+| `private` | 5 | About a fictional handbook, so only the documents can answer them, not the model's own knowledge |
+| `unanswerable` | 4 | No document is relevant; ideally nothing is retrieved |
+
+Each answerable question names an **evidence** phrase that the correct chunk must contain, and **expected terms** the answer must mention (`|` separates alternatives).
+
+**Metrics:**
+
+| Metric | Meaning |
+|---|---|
+| evidence recall@k | The chunk containing the answer is among the `k` retrieved |
+| hit@k | Any chunk of the right document is retrieved |
+| MRR@k / full ranking | Average 1/rank of the evidence chunk, within the top `k` / over all chunks |
+| context precision | Share of retrieved chunks that come from the right document |
+| unanswerable noise | Share of unanswerable questions that still retrieved chunks |
+| HNSW agreement | Overlap of the HNSW results with exact brute-force search |
+| distances | Cosine distance of the evidence chunk, the best wrong-document chunk and the top hit on unanswerable questions; the data for choosing a threshold |
+| answer accuracy | Answers containing all expected terms |
+| latency | p50/p95 for question embedding, search, generation and end to end |
+
+## Baseline (Sprint 4 pipeline)
+
+Recorded in `eval/results/baseline.json` with `k=3`, `max-dist=0.7`, `250/30` chunking, `nomic-embed-text` + `llama3.2`, on the development machine (Windows):
+
+| Metric | Value |
+|---|---|
+| Evidence recall@3 | 97.5% (39/40; misses "What is the rule of 72?", ranked 6th) |
+| MRR@3 | 0.925 |
+| Context precision | 52.5% |
+| Unanswerable noise | 100% (every off-topic question still gets 3 chunks) |
+| HNSW agreement with exact search | 100% |
+| Evidence chunk distance | 0.173–0.533 (median 0.302) |
+| Unanswerable top-1 distance | 0.540–0.572 |
+| Answer accuracy | 100% (40/40) |
+| Latency p50 / p95 | search 0.09 / 0.19 ms; embed 110 / 242 ms; generate 4.3 / 8.0 s; end to end 4.4 / 8.2 s |
+
+What this says about the current pipeline:
+
+- **Retrieval finds the right chunk** almost always, so most room for improvement is elsewhere.
+- **The 0.7 threshold filters nothing.** Correct chunks score at most 0.533 and off-topic questions' best matches at least 0.540, so a lower threshold could drop noise. The margin is thin, which is what Sprint 5 Task 2 will tune.
+- **Half the context is from the wrong document,** because with `k=3` most questions have only one relevant chunk.
+- **Generation dominates latency** (over 95% of end-to-end time).
+- **Answer accuracy is at its ceiling,** partly because the model knows the common-knowledge answers itself (the missed "rule of 72" chunk was still answered correctly). The 5 `private` questions guard against regressions; measuring improvements in answers needs a harder answer set.
+
+**Reproducibility:** retrieval metrics are identical between runs (embeddings are deterministic). Answers are nearly identical: 43 of 44 matched word for word in a repeat run, because Ollama does not guarantee bit-identical output even at temperature 0. Latency varies with machine load; the first run after Ollama starts can be much slower.
+
+---
+
 # Example API Requests
 
 ## Search via curl
@@ -1383,6 +1460,7 @@ VectorForge/
 │   ├── kdtree.h
 │   ├── logger.h
 │   ├── ollama_client.h
+│   ├── rag.h
 │   ├── server_routes.h
 │   ├── storage_manager.h
 │   ├── vector_db.h
@@ -1401,6 +1479,7 @@ VectorForge/
 │   ├── kdtree.cpp
 │   ├── logger.cpp
 │   ├── ollama_client.cpp
+│   ├── rag.cpp
 │   ├── server_routes.cpp
 │   ├── storage_manager.cpp
 │   └── vector_db.cpp
@@ -1417,7 +1496,16 @@ VectorForge/
 │   ├── test_main.cpp
 │   ├── test_core.cpp
 │   ├── test_storage.cpp
-│   └── test_api.cpp
+│   ├── test_api.cpp
+│   └── test_eval.cpp
+│
+├── eval/
+│   ├── run_eval.ps1
+│   ├── rag_eval.cpp
+│   ├── rag_metrics.h
+│   ├── dataset.json
+│   └── results/
+│       └── baseline.json
 │
 └── third_party/
     ├── nlohmann/

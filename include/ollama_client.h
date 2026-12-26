@@ -2,6 +2,7 @@
 
 #include "httplib.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,11 @@ public:
 
     std::string embedModel = "nomic-embed-text";
     std::string genModel = "llama3.2";
+
+    // Sent as Ollama "options" when set; unset uses the model's defaults.
+    // The RAG evaluation sets temperature 0 and a seed for repeatable answers.
+    std::optional<double> genTemperature;
+    std::optional<int> genSeed;
 
     OllamaClient(const std::string& h = "127.0.0.1", int p = 11434);
 

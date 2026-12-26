@@ -1,0 +1,91 @@
+#pragma once
+// Metric helpers for the RAG evaluation harness (eval/rag_eval.cpp).
+// Header-only and free of I/O so tests/test_eval.cpp can check them.
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <string>
+#include <vector>
+
+namespace rageval {
+
+inline std::string lower(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// Case-insensitive substring test.
+inline bool containsCI(const std::string& haystack, const std::string& needle) {
+    return lower(haystack).find(lower(needle)) != std::string::npos;
+}
+
+// An expected-answer term: alternatives separated by '|', any one suffices.
+inline bool termMatches(const std::string& answer, const std::string& term) {
+    size_t start = 0;
+    while (true) {
+        size_t bar = term.find('|', start);
+        std::string alt = term.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+        if (!alt.empty() && containsCI(answer, alt)) return true;
+        if (bar == std::string::npos) return false;
+        start = bar + 1;
+    }
+}
+
+// True if every term matches (no terms: true).
+inline bool answerMatches(const std::string& answer, const std::vector<std::string>& terms) {
+    for (const auto& t : terms)
+        if (!termMatches(answer, t)) return false;
+    return true;
+}
+
+// 1/rank of the first relevant result (ranks start at 1), or 0 if none.
+inline double reciprocalRank(const std::vector<bool>& relevantByRank) {
+    for (size_t i = 0; i < relevantByRank.size(); i++)
+        if (relevantByRank[i]) return 1.0 / static_cast<double>(i + 1);
+    return 0.0;
+}
+
+// Fraction of results that are relevant; 0 for an empty list.
+inline double precision(const std::vector<bool>& relevantByRank) {
+    if (relevantByRank.empty()) return 0.0;
+    size_t n = std::count(relevantByRank.begin(), relevantByRank.end(), true);
+    return static_cast<double>(n) / static_cast<double>(relevantByRank.size());
+}
+
+// |found ∩ truth| / |truth|; 1 when truth is empty (nothing to find).
+inline double overlapRecall(const std::vector<int>& found, const std::vector<int>& truth) {
+    if (truth.empty()) return 1.0;
+    size_t hit = 0;
+    for (int t : truth)
+        if (std::find(found.begin(), found.end(), t) != found.end()) hit++;
+    return static_cast<double>(hit) / static_cast<double>(truth.size());
+}
+
+struct Stats {
+    size_t n = 0;
+    double mean = 0, min = 0, p50 = 0, p95 = 0, max = 0;
+};
+
+// Percentiles use the nearest-rank method: the smallest value with at least
+// p% of the samples at or below it.
+inline Stats summarize(std::vector<double> v) {
+    Stats s;
+    s.n = v.size();
+    if (v.empty()) return s;
+    std::sort(v.begin(), v.end());
+    double sum = 0;
+    for (double x : v) sum += x;
+    auto rank = [&](double p) {
+        size_t r = static_cast<size_t>(std::ceil(p / 100.0 * static_cast<double>(v.size())));
+        return v[std::min(std::max<size_t>(r, 1), v.size()) - 1];
+    };
+    s.mean = sum / static_cast<double>(v.size());
+    s.min = v.front();
+    s.max = v.back();
+    s.p50 = rank(50);
+    s.p95 = rank(95);
+    return s;
+}
+
+} // namespace rageval

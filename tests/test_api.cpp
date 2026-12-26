@@ -36,6 +36,7 @@ struct MockOllama {
     std::atomic<bool> generateFails{false};
     std::mutex mu;
     std::string lastBody;
+    std::string lastGenerateBody;
     std::string tagsBody = "{\"models\":[]}";   // what /api/tags answers
     httplib::Server svr;
     std::thread th;
@@ -70,7 +71,8 @@ struct MockOllama {
             }
             res.set_content(embedJson(Json::parse(req.body)["prompt"].get<std::string>()), "application/json");
         });
-        svr.Post("/api/generate", [this](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/generate", [this](const httplib::Request& req, httplib::Response& res) {
+            { std::lock_guard<std::mutex> lk(mu); lastGenerateBody = req.body; }
             if (generateFails) {
                 res.status = 500;
                 res.set_content("{\"error\":\"llama runner crashed\"}", "application/json");
@@ -872,4 +874,24 @@ TEST(api_health_ollama_offline) {
     CHECK(!j["reachable"].get<bool>());
     CHECK(j["error"].get<std::string>().find("cannot reach Ollama") != std::string::npos);
     CHECK_EQ(app.get("/health")->status, 200);
+}
+
+// ── Sprint 5: generation options ────────────────────────────────────
+
+TEST(ollama_generate_options_only_when_set) {
+    MockOllama mock;
+    OllamaClient c("127.0.0.1", mock.port);
+    CHECK_EQ(c.generate("hi"), std::string("mock answer"));
+    Json plain;
+    { std::lock_guard<std::mutex> lk(mock.mu); plain = Json::parse(mock.lastGenerateBody); }
+    CHECK(!plain.contains("options"));   // the server's request is unchanged
+
+    c.genTemperature = 0.0;
+    c.genSeed = 42;
+    c.generate("hi");
+    Json withOpts;
+    { std::lock_guard<std::mutex> lk(mock.mu); withOpts = Json::parse(mock.lastGenerateBody); }
+    CHECK_EQ(withOpts["options"]["temperature"].get<double>(), 0.0);
+    CHECK(withOpts["options"]["seed"].is_number_integer());
+    CHECK_EQ(withOpts["options"]["seed"].get<int>(), 42);
 }
