@@ -13,6 +13,8 @@ void BruteForce::remove(int id)
 std::vector<std::pair<float, int>> BruteForce::knn(
     const std::vector<float> &q, int k, DistFn dist)
 {
+    if (k <= 0)   // resize(negative) would throw
+        return {};
     std::vector<std::pair<float, int>> r;
     r.reserve(items.size());
     for (auto &v : items)

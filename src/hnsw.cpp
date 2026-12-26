@@ -131,7 +131,7 @@ void HNSW::insert(const VectorItem &item, DistFn dist)
 std::vector<std::pair<float, int>> HNSW::knn(
     const std::vector<float> &q, int k, int ef, DistFn dist)
 {
-    if (entryPt == -1)
+    if (entryPt == -1 || k <= 0)
         return {};
     int ep = entryPt;
     for (int lc = topLayer; lc > 0; lc--)

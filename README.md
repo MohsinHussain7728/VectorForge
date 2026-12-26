@@ -587,6 +587,7 @@ VectorForge/
 │   ├── httplib.h
 │   ├── json_utils.h
 │   ├── kdtree.h
+│   ├── logger.h
 │   ├── ollama_client.h
 │   ├── server_routes.h
 │   ├── storage_manager.h
@@ -604,6 +605,7 @@ VectorForge/
 │   ├── hnsw.cpp
 │   ├── json_utils.cpp
 │   ├── kdtree.cpp
+│   ├── logger.cpp
 │   ├── ollama_client.cpp
 │   ├── server_routes.cpp
 │   ├── storage_manager.cpp
@@ -615,7 +617,18 @@ VectorForge/
 ├── uploads/
 │   └── .gitkeep
 │
+├── tests/
+│   ├── run_tests.ps1
+│   ├── test_framework.h
+│   ├── test_main.cpp
+│   ├── test_core.cpp
+│   ├── test_storage.cpp
+│   └── test_api.cpp
+│
 └── third_party/
+    ├── nlohmann/
+    │   ├── json.hpp
+    │   └── LICENSE.MIT
     └── sqlite/
         ├── sqlite3.c
         ├── sqlite3.h
@@ -654,7 +667,7 @@ Compile the complete C++ project:
 ```powershell
 g++ -std=c++17 -O2 `
 main.cpp src/*.cpp sqlite3.o `
--Iinclude -Ithird_party/sqlite `
+-Iinclude -Ithird_party -Ithird_party/sqlite `
 -o db.exe -lws2_32
 ```
 
@@ -689,6 +702,12 @@ Links the SQLite implementation.
 ```
 
 Adds the project header directory.
+
+```text
+-Ithird_party
+```
+
+Adds the vendored third-party headers (nlohmann/json, used for all JSON parsing and output).
 
 ```text
 -Ithird_party/sqlite
@@ -749,14 +768,14 @@ Run:
 You should see something similar to:
 
 ```text
-=== VectorDB Engine ===
-http://localhost:8080
-20+ vectors | 16 dims | HNSW+KD-Tree+BruteForce
-Ollama: ONLINE
-  embed model: nomic-embed-text  gen model: llama3.2
+2026-12-17T10:15:03.101Z INFO  [Storage] database opened: data/vectorforge.db (journal: wal)
+2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
+2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 9 documents (11 chunks) | HNSW + KD-Tree + BruteForce
+2026-12-17T10:15:03.164Z INFO  [Main] chunking: 250 words, 30 overlap
+2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
 ```
 
-The exact vector count depends on the contents of your SQLite database.
+The exact counts depend on the contents of your SQLite database. Every request is then logged on its own line (see [Logging](#logging)).
 
 ---
 
@@ -887,7 +906,7 @@ Operating Systems Notes
 
 6. The chunks are inserted into DocumentDB.
 
-Current chunking configuration:
+Default chunking configuration (configurable, see [Chunk Size and Overlap](#chunk-size-and-overlap)):
 
 ```text
 Chunk size  = 250 words
@@ -981,13 +1000,28 @@ CREATE TABLE vectors (
     category TEXT,
     embedding TEXT
 );
+
+-- one row per document chunk
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL,      -- chunk title, e.g. "Cells [2/3]"
+    chunk_text TEXT NOT NULL,
+    embedding TEXT NOT NULL,
+    doc_id INTEGER,              -- metadata columns (Sprint 4); added to
+    doc_title TEXT,              -- older databases automatically on startup
+    chunk_index INTEGER,
+    chunk_count INTEGER,
+    source_type TEXT,
+    original_file TEXT,
+    created_at TEXT
+);
 ```
 
 ---
 
 ## Vector Insert Persistence
 
-When a vector is inserted:
+When a vector is inserted, it is written to SQLite **first** and only then added to memory, so a failed write never leaves a vector that exists in memory but disappears on restart:
 
 ```text
 POST /insert
@@ -995,16 +1029,14 @@ POST /insert
       ▼
    VectorDB
       │
-      ├── In-memory store
+      ▼
+StorageManager ──► SQLite        (failure → 500 storage_error, nothing changed)
+      │
+      ▼
+In-memory store
       ├── Brute Force
       ├── KD-Tree
       └── HNSW
-      │
-      ▼
-StorageManager
-      │
-      ▼
-SQLite
 ```
 
 ---
@@ -1033,7 +1065,7 @@ VectorDB
        └── HNSW rebuilt
 ```
 
-The next available vector ID is also restored.
+The next available ID is also restored. It is computed from `MAX(id)` in the table, not only from the rows that loaded, so a row skipped as malformed still reserves its ID and is never overwritten by a new insert. Inserts use plain `INSERT` (not `INSERT OR REPLACE`): an ID collision is an error, never a silent overwrite.
 
 For example:
 
@@ -1078,6 +1110,18 @@ This keeps the persistent database and in-memory indexes synchronized.
 
 ---
 
+## Transactions and Concurrency
+
+**Atomic document inserts.** `POST /doc/insert` splits a long text into several chunks. All of them are written in one SQLite transaction (`DocumentDB::insertBatch`): if any chunk fails to save, the whole transaction is rolled back and the API returns `500 storage_error` with *"none of its N chunk(s) were stored"*. A document is never left half-stored, and no IDs are used up by the failed attempt.
+
+**One lock around the connection.** VectorDB and DocumentDB share one SQLite connection. `StorageManager` guards it with a mutex, and a `StorageManager::Transaction` (RAII: rolls back on destruction unless `commit()` succeeded) holds that lock for its whole lifetime. Without this, a vector saved by another request while a document transaction was open would join that transaction and be rolled back with it.
+
+**WAL journal.** The database is opened with `PRAGMA journal_mode=WAL` and a 5-second busy timeout, so a reader (for example the `sqlite3` CLI) does not block the server, and a briefly locked database is retried instead of failing at once.
+
+> **Backups:** with WAL, recent writes can live in `data/vectorforge.db-wal` until SQLite checkpoints them. Stop the server before copying the database, or copy `vectorforge.db`, `vectorforge.db-wal` and `vectorforge.db-shm` together.
+
+---
+
 # REST API Reference
 
 The server exposes a REST API at:
@@ -1092,8 +1136,10 @@ http://localhost:8080
 |---|---|---|
 | `GET` | `/search?v=f1,f2,...&k=5&metric=cosine&algo=hnsw` | K-NN vector search |
 | `POST` | `/insert` | Insert a vector |
+| `POST` | `/bulk-insert` | Insert up to 1000 vectors at once: `{"items":[{...}, ...]}`, all or nothing |
 | `DELETE` | `/delete/:id` | Delete a vector by ID |
-| `GET` | `/items` | List all vectors |
+| `GET` | `/items?offset=0&limit=100` | List vectors, ordered by id (paging optional) |
+| `GET` | `/items/count` | `{"count": n}` |
 | `GET` | `/benchmark?v=...&k=5&metric=cosine` | Compare all three algorithms |
 | `GET` | `/hnsw-info` | HNSW graph structure and layer statistics |
 | `GET` | `/stats` | Database statistics |
@@ -1104,12 +1150,165 @@ http://localhost:8080
 
 | Method | Endpoint | Body | Description |
 |---|---|---|---|
-| `POST` | `/doc/insert` | `{"title":"...","text":"..."}` | Embed and store document |
-| `GET` | `/doc/list` | — | List stored document chunks |
-| `DELETE` | `/doc/delete/:id` | — | Delete document chunk |
+| `POST` | `/doc/insert` | `{"title":"...","text":"..."}` + optional fields below | Chunk, embed and store a document |
+| `GET` | `/doc/list?offset=0&limit=100` | — | List stored chunks with their metadata, ordered by id (paging optional) |
+| `GET` | `/doc/documents?offset=0&limit=50` | — | List whole documents (one entry per document) |
+| `GET` | `/doc/count` | — | `{"documents": n, "chunks": m}` |
+| `DELETE` | `/doc/delete/:id` | — | Delete one chunk |
+| `POST` | `/doc/bulk-delete` | `{"ids":[chunk ids], "docIds":[document ids]}` | Delete many chunks/documents, all or nothing |
 | `POST` | `/doc/search` | `{"question":"...","k":3}` | Semantic document search |
 | `POST` | `/doc/ask` | `{"question":"...","k":3}` | RAG: retrieve + generate |
 | `GET` | `/status` | — | Ollama status and model information |
+
+### Documents and Metadata
+
+`/doc/insert` splits the text into chunks and stores them as **one document**. Its `docId` is the id of its first chunk, and each chunk records:
+
+| Field | Meaning |
+|---|---|
+| `docId`, `docTitle` | The document the chunk belongs to |
+| `chunk`, `chunks` | Position, e.g. chunk `2` of `3` (the chunk `title` stays `"Title [2/3]"`) |
+| `sourceType` | Optional on insert, e.g. `"md"`, `"pdf"`; default `"text"` |
+| `originalFile` | Optional on insert: the uploaded file name |
+| `createdAt` | UTC insert time (`null` for documents stored before Sprint 4) |
+
+Optional `/doc/insert` fields:
+
+```json
+{"title": "Cells", "text": "...", "sourceType": "md", "originalFile": "cells.md",
+ "chunkWords": 120, "overlapWords": 20}
+```
+
+The response adds `docId`, `chunkWords` and `overlapWords` to `ids`, `chunks` and `dims`. `/doc/list`, `/doc/search` and `/doc/ask` include the metadata (`docId`, `docTitle`, ...) with each chunk.
+
+Databases created before these fields existed are migrated automatically on startup. Old chunks get their document worked out from their `"Title [i/n]"` names.
+
+### Chunk Size and Overlap
+
+Text is split into windows of `chunkWords` words, each starting `chunkWords - overlapWords` words after the previous one.
+
+- Server defaults: `250` / `30`, or the `VF_CHUNK_WORDS` / `VF_CHUNK_OVERLAP` environment variables (invalid values are logged and ignored).
+- Per request: `chunkWords` and `overlapWords` in the `/doc/insert` body.
+- Limits: `chunkWords` 10–1000; `overlapWords` 0 to half of `chunkWords`.
+
+```powershell
+$env:VF_CHUNK_WORDS = "120"; $env:VF_CHUNK_OVERLAP = "20"
+.\db.exe
+```
+
+### Bulk Operations
+
+Both bulk endpoints are **all or nothing**, in one SQLite transaction:
+
+- `POST /bulk-insert` checks every item first. One bad item gives `400` naming it (`"items[3]: need 16D embedding, got 2D; nothing was stored"`).
+- `POST /doc/bulk-delete` answers `404` if any id does not exist, lists them, and deletes nothing:
+
+```json
+{"error": "some ids do not exist; nothing was deleted", "code": "not_found",
+ "missingIds": [42], "missingDocIds": []}
+```
+
+On success it returns `{"deleted": [chunk ids], "count": n}`. Each bulk request takes at most 1000 items or ids.
+
+### Pagination
+
+`/items` and `/doc/list` accept `offset` (≥ 0) and `limit` (1–1000). Without them they return everything, as before. They still return a plain JSON array, with the total in the `X-Total-Count` header. `/doc/documents` returns `{"documents": [...], "total", "offset", "limit"}` (default `limit` 50).
+
+### Health Checks
+
+| Endpoint | `200` | `503` |
+|---|---|---|
+| `GET /health` | Database usable (`status` is `ok`, or `degraded` if Ollama has a problem) | Database unusable |
+| `GET /health/db` | Both tables can be queried | Database closed, or a table is missing/unreadable |
+| `GET /health/ollama` | Ollama reachable and both models installed | Unreachable (`unavailable`) or a model missing (`degraded`, see `missingModels`) |
+
+```json
+{"status":"ok",
+ "database":{"ok":true,"journalMode":"wal","vectorRows":21,"documentRows":30},
+ "ollama":{"ok":true,"reachable":true,"latencyMs":15,
+           "embedModel":{"name":"nomic-embed-text","installed":true},
+           "genModel":{"name":"llama3.2","installed":true},"missingModels":[]},
+ "vectors":21,"documents":30,"documentChunks":30}
+```
+
+A model counts as installed under its plain name or `:latest` (`llama3.2:1b` does not count as `llama3.2`). Health responses are reports, not errors, so they do not use the `{"error","code"}` shape.
+
+---
+
+## Responses and Errors
+
+Every endpoint returns JSON (`Content-Type: application/json`).
+
+**Success** returns HTTP `200` with a JSON object. The two list endpoints, `/items` and `/doc/list`, return a JSON array. Health endpoints use `200`/`503` with a health report (see Health Checks).
+
+**Errors** always have the same shape, with the matching HTTP status:
+
+```json
+{"error": "need 16D vector, got 3D", "code": "invalid_argument"}
+```
+
+`error` is a human-readable message; `code` is stable and meant for programs.
+
+| HTTP | `code` | When |
+|---|---|---|
+| `400` | `invalid_json` | Body is not valid JSON, or not a JSON object |
+| `400` | `invalid_argument` | Missing field, wrong type (e.g. `"k":"3"`), value out of range, wrong vector size |
+| `404` | `not_found` | Id does not exist, or unknown route (bulk delete also lists `missingIds` / `missingDocIds`) |
+| `409` | `dimension_mismatch` | Embedding size differs from the stored documents (embedding model was changed) |
+| `500` | `storage_error` | SQLite failed; memory and disk are left unchanged |
+| `500` | `internal_error` | Unexpected server error (also logged) |
+| `503` | `ollama_unavailable` | Ollama is unreachable or failed to embed/generate |
+
+### Input Rules
+
+| Parameter | Rule |
+|---|---|
+| `v` (query vector) | Exactly 16 comma-separated finite numbers |
+| `embedding` | JSON array of exactly 16 finite numbers |
+| `metadata` | Non-empty string; `category` is an optional string |
+| `k` (vector search) | Integer from 1 to 1000 (default 5) |
+| `k` (documents) | Integer from 1 to 50 (default 3) |
+| `metric` | `cosine` (default), `euclidean` or `manhattan` |
+| `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
+| `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
+| `chunkWords` / `overlapWords` | Integers: 10–1000 / 0 to half of `chunkWords` |
+| `sourceType` / `originalFile` | Strings: 1–32 characters / at most 255 bytes |
+| `offset` / `limit` | Integers: ≥ 0 / 1–1000 |
+| `items` (bulk insert), `ids` + `docIds` (bulk delete) | 1 to 1000 entries |
+
+---
+
+# Logging
+
+VectorForge writes one line per event to stderr:
+
+```text
+2026-12-17T10:16:41.512Z INFO  [HTTP] GET /search -> 200 (1 ms)
+2026-12-17T10:16:44.020Z WARN  [HTTP] DELETE /delete/99 -> 404 (0 ms)
+2026-12-17T10:16:50.733Z WARN  [Ollama] embed attempt 1/3 failed: cannot reach Ollama at 127.0.0.1:11434 (Could not establish connection)
+```
+
+Format: UTC timestamp, level, `[component]`, message. Requests answered with `4xx` are logged as `WARN`, `5xx` as `ERROR`.
+
+Set the level with the `VF_LOG_LEVEL` environment variable: `debug`, `info` (default), `warn`, `error` or `off`.
+
+```powershell
+$env:VF_LOG_LEVEL = "warn"
+.\db.exe
+```
+
+---
+
+# Running the Tests
+
+The automated test suite covers the indexes, storage and restore, SQLite and Ollama failures, input validation and the API contract. It uses a temporary database and a mock Ollama, so it needs neither Ollama nor `data/vectorforge.db`.
+
+```powershell
+.\tests\run_tests.ps1             # build and run everything
+.\tests\run_tests.ps1 storage     # only tests whose name contains "storage"
+```
+
+Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet fixed.
 
 ---
 
@@ -1182,6 +1381,7 @@ VectorForge/
 │   ├── httplib.h
 │   ├── json_utils.h
 │   ├── kdtree.h
+│   ├── logger.h
 │   ├── ollama_client.h
 │   ├── server_routes.h
 │   ├── storage_manager.h
@@ -1199,6 +1399,7 @@ VectorForge/
 │   ├── hnsw.cpp
 │   ├── json_utils.cpp
 │   ├── kdtree.cpp
+│   ├── logger.cpp
 │   ├── ollama_client.cpp
 │   ├── server_routes.cpp
 │   ├── storage_manager.cpp
@@ -1210,7 +1411,18 @@ VectorForge/
 ├── uploads/
 │   └── .gitkeep
 │
+├── tests/
+│   ├── run_tests.ps1
+│   ├── test_framework.h
+│   ├── test_main.cpp
+│   ├── test_core.cpp
+│   ├── test_storage.cpp
+│   └── test_api.cpp
+│
 └── third_party/
+    ├── nlohmann/
+    │   ├── json.hpp
+    │   └── LICENSE.MIT
     └── sqlite/
         ├── sqlite3.c
         ├── sqlite3.h
@@ -1234,6 +1446,8 @@ VectorForge/
 | **Document Routes** | Document ingestion, search, deletion, and RAG |
 | **Server Routes** | Vector search, insert, delete, benchmark, statistics, and HNSW APIs |
 | **Chunker** | Splits documents into overlapping text chunks |
+| **JSON utils** | Request parsing/validation and the JSON response contract (nlohmann/json) |
+| **Logger** | Timestamped, levelled, thread-safe logging and the HTTP access log |
 | **Web UI** | Search, visualization, benchmarking, documents, and RAG interface |
 
 ---
@@ -1310,6 +1524,7 @@ d(x,y) = Σ|xᵢ-yᵢ|
 | `g++: command not found` | Add `C:\msys64\ucrt64\bin` to Windows PATH |
 | `gcc: command not found` | Add the MSYS2 UCRT64 bin directory to PATH |
 | SQLite linker errors | Recompile `sqlite3.o` |
+| `nlohmann/json.hpp: No such file or directory` | Add `-Ithird_party` to the compile command |
 | `undefined reference to WSA...` | Make sure `-lws2_32` is included |
 | `Ollama: OFFLINE` | Start Ollama with `ollama serve` |
 | Embedding takes a long time | Ollama may be downloading/loading the model |
@@ -1377,7 +1592,7 @@ Recompile:
 
 ```powershell
 g++ -std=c++17 -O2 main.cpp src/*.cpp sqlite3.o `
--Iinclude -Ithird_party/sqlite `
+-Iinclude -Ithird_party -Ithird_party/sqlite `
 -o db.exe -lws2_32
 ```
 
