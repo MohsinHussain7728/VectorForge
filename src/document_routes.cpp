@@ -36,8 +36,9 @@ static bool rejectDimMismatch(DocumentDB &docDB, size_t embDims, httplib::Respon
     return true;
 }
 
-// Validates {"question":"...", optional "k":n, "maxDistance":d} for
-// /doc/search and /doc/ask; unset values come from `defaults`.
+// Validates {"question":"...", optional "k":n, "maxDistance":d,
+// "maxContextWords":w} for /doc/search and /doc/ask; unset values come from
+// `defaults`.
 // On error sends 400 and returns false.
 static bool parseQuestion(const httplib::Request &req, const RetrievalConfig &defaults,
                           std::string &question, RetrievalConfig &cfg, httplib::Response &res)
@@ -55,6 +56,8 @@ static bool parseQuestion(const httplib::Request &req, const RetrievalConfig &de
     cfg = defaults;
     if (getInt(body, "k", cfg.k) == FieldStatus::Invalid)
         cfg.k = 0;
+    if (getInt(body, "maxContextWords", cfg.maxContextWords) == FieldStatus::Invalid)
+        cfg.maxContextWords = 0;
     double maxDistance = cfg.maxDistance;
     if (getNumber(body, "maxDistance", maxDistance) == FieldStatus::Invalid)
         maxDistance = -1;
@@ -301,7 +304,7 @@ void registerDocumentRoutes(
         res.set_header("X-Total-Count", std::to_string(all.size()));
         sendJson(res, docs); });
 
-    // POST /doc/search {"question":"...", optional "k":3, "maxDistance":0.7}
+    // POST /doc/search {"question":"...", optional "k":3, "maxDistance":0.5}
     // Fast retrieval for the UI visualizer
     svr.Post("/doc/search", [&, retrieval](const httplib::Request &req, httplib::Response &res)
              {
@@ -317,8 +320,10 @@ void registerDocumentRoutes(
         if (rejectDimMismatch(docDB, qEmb.size(), res))
             return;
 
+        // Same retrieval as /doc/ask, duplicates removed; no word budget
+        // because no chunk text is returned.
         Json contexts = Json::array();
-        for (auto &[dist, doc] : docDB.search(qEmb, cfg.k, cfg.maxDistance))
+        for (auto &[dist, doc] : retrieveContext(docDB, qEmb, cfg, false).hits)
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
                                 {"distance", roundTo(dist, 4)},
@@ -328,7 +333,7 @@ void registerDocumentRoutes(
                        {"k", cfg.k},
                        {"maxDistance", roundTo(cfg.maxDistance, 4)}}); });
 
-    // POST /doc/ask  {"question":"...", optional "k":3, "maxDistance":0.7}
+    // POST /doc/ask  {"question":"...", optional "k":3, "maxDistance":0.5, "maxContextWords":1500}
     // Full RAG pipeline: embed → retrieve → generate
     svr.Post("/doc/ask", [&, retrieval](const httplib::Request &req, httplib::Response &res)
              {
@@ -343,12 +348,14 @@ void registerDocumentRoutes(
         if (!embedOrFail(ollama, question, qEmb, res))
             return;
 
-        // Step 2: retrieve top-k relevant chunks
+        // Step 2: retrieve the top-k chunks within maxDistance, without
+        // near duplicates and within the context word budget
         if (rejectDimMismatch(docDB, qEmb.size(), res))
             return;
-        auto hits = docDB.search(qEmb, cfg.k, cfg.maxDistance);
+        ContextSelection sel = retrieveContext(docDB, qEmb, cfg, true);
+        const auto &hits = sel.hits;
 
-        // Step 3: build prompt
+        // Step 3: build prompt (chunks become numbered sources [1], [2], ...)
         std::string prompt = buildRagPrompt(question, hits);
 
         // Step 4: generate answer
@@ -359,19 +366,33 @@ void registerDocumentRoutes(
             return;
         }
 
-        // Step 5: return everything
+        // Step 5: return everything. contexts[i] is source [i+1] in the
+        // answer; "citations" lists the source numbers the answer cites.
         Json contexts = Json::array();
-        for (auto &[dist, doc] : hits)
+        for (size_t i = 0; i < hits.size(); i++) {
+            const auto &[dist, doc] = hits[i];
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
                                 {"text", doc.text},
                                 {"distance", roundTo(dist, 4)},
                                 {"docId", doc.docId},
-                                {"docTitle", doc.docTitle}});
+                                {"docTitle", doc.docTitle},
+                                {"source", i + 1}});
+        }
+        Json citations = Json::array();
+        for (int n : parseCitations(answer))
+            if (n >= 1 && n <= (int)hits.size())
+                citations.push_back(n);
         sendJson(res, {{"answer", answer},
                        {"model", ollama.genModel},
                        {"contexts", contexts},
+                       {"citations", citations},
                        {"docCount", docDB.size()},
                        {"k", cfg.k},
-                       {"maxDistance", roundTo(cfg.maxDistance, 4)}}); });
+                       {"maxDistance", roundTo(cfg.maxDistance, 4)},
+                       {"maxContextWords", cfg.maxContextWords},
+                       {"context", {{"words", sel.words},
+                                    {"duplicatesDropped", sel.duplicatesDropped},
+                                    {"droppedForBudget", sel.droppedForBudget},
+                                    {"truncated", sel.truncated}}}}); });
 }

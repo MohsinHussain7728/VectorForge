@@ -1,9 +1,15 @@
 {
-  "name": "vectorforge-rag-v1",
-  "description": "Original documents and labelled questions for measuring VectorForge retrieval and RAG answers. 'evidence' must appear in the chunk that answers the question; 'expect' terms must appear in the generated answer (case-insensitive, '|' separates alternatives). Questions with no relevant document should ideally retrieve nothing.",
+  "name": "vectorforge-rag-v2",
+  "description": "Original documents and labelled questions for measuring VectorForge retrieval and RAG answers. 'evidence' must appear in the chunk that answers the question; 'expect' terms must appear in the generated answer (case-insensitive, '|' separates alternatives). Questions with no relevant document should ideally retrieve nothing. 'not-in-docs' questions concern a relevant document that does not contain the answer: the answer should say the documents do not cover it. v2 adds a re-uploaded duplicate document, knowledge-conflict and not-in-docs questions. 'reject' terms must not appear in the answer (it contradicts the document).",
   "documents": [
     {
       "title": "Photosynthesis",
+      "sourceType": "text",
+      "topic": "biology",
+      "text": "Photosynthesis is the process by which green plants, algae and some bacteria turn light energy into chemical energy. It takes place mainly in the chloroplasts of leaf cells, where the pigment chlorophyll absorbs red and blue light and reflects green light, which is why leaves look green. In the light-dependent reactions, water molecules are split, releasing oxygen as a by-product and producing ATP and NADPH. In the Calvin cycle, which does not need light directly, the enzyme RuBisCO fixes carbon dioxide from the air into sugars using that ATP and NADPH. The overall result is that six molecules of carbon dioxide and six of water become one molecule of glucose and six molecules of oxygen."
+    },
+    {
+      "title": "Photosynthesis (uploaded again)",
       "sourceType": "text",
       "topic": "biology",
       "text": "Photosynthesis is the process by which green plants, algae and some bacteria turn light energy into chemical energy. It takes place mainly in the chloroplasts of leaf cells, where the pigment chlorophyll absorbs red and blue light and reflects green light, which is why leaves look green. In the light-dependent reactions, water molecules are split, releasing oxygen as a by-product and producing ATP and NADPH. In the Calvin cycle, which does not need light directly, the enzyme RuBisCO fixes carbon dioxide from the air into sugars using that ATP and NADPH. The overall result is that six molecules of carbon dioxide and six of water become one molecule of glucose and six molecules of oxygen."
@@ -60,7 +66,7 @@
       "title": "Project Kestrel Team Handbook",
       "sourceType": "text",
       "topic": "internal",
-      "text": "This handbook covers working practices for Project Kestrel, a fictional internal team used as an example. The on-call rotation changes over every Tuesday at 10:00, and the outgoing engineer must hand over open incidents in the team channel before leaving. Purchases under 150 euros can be made without approval; anything more expensive needs written sign-off from the operations lead. Production deployments are frozen from 20 December to 3 January each year, and only security fixes may be released during the freeze. All changes are tested first on the staging server, which is named heron-02, and every deployment must be announced at least one hour in advance. Database backups run nightly at 02:30 and are kept for 35 days before they are deleted. Severity 1 incidents must be acknowledged within 5 minutes and get a written post-mortem within five working days."
+      "text": "This handbook covers working practices for Project Kestrel, a fictional internal team used as an example. The on-call rotation changes over every Tuesday at 10:00, and the outgoing engineer must hand over open incidents in the team channel before leaving. Purchases under 150 euros can be made without approval; anything more expensive needs written sign-off from the operations lead. Production deployments are frozen from 20 December to 3 January each year, and only security fixes may be released during the freeze. All changes are tested first on the staging server, which is named heron-02, and every deployment must be announced at least one hour in advance. Database backups run nightly at 02:30 and are kept for 35 days before they are deleted. Severity 1 incidents must be acknowledged within 5 minutes and get a written post-mortem within five working days. Sprints on Project Kestrel last three weeks rather than the usual two, and the weekly planning meeting is called the perch."
     },
     {
       "title": "Compound Interest",
@@ -75,7 +81,8 @@
       "question": "What gas do plants release when they make sugar from sunlight?",
       "kind": "direct",
       "relevant": [
-        "Photosynthesis"
+        "Photosynthesis",
+        "Photosynthesis (uploaded again)"
       ],
       "evidence": "releasing oxygen",
       "expect": [
@@ -87,7 +94,8 @@
       "question": "Which enzyme fixes carbon dioxide in the Calvin cycle?",
       "kind": "direct",
       "relevant": [
-        "Photosynthesis"
+        "Photosynthesis",
+        "Photosynthesis (uploaded again)"
       ],
       "evidence": "RuBisCO",
       "expect": [
@@ -99,7 +107,8 @@
       "question": "Why do leaves look green?",
       "kind": "direct",
       "relevant": [
-        "Photosynthesis"
+        "Photosynthesis",
+        "Photosynthesis (uploaded again)"
       ],
       "evidence": "reflects green light",
       "expect": [
@@ -128,6 +137,9 @@
       "evidence": "30 to 32 ATP",
       "expect": [
         "30|32"
+      ],
+      "reject": [
+        "36|38"
       ]
     },
     {
@@ -475,7 +487,8 @@
       "question": "How do green leaves turn sunshine into food?",
       "kind": "paraphrase",
       "relevant": [
-        "Photosynthesis"
+        "Photosynthesis",
+        "Photosynthesis (uploaded again)"
       ],
       "evidence": "chloroplasts",
       "expect": [
@@ -554,6 +567,82 @@
       "expect": [
         "35"
       ]
+    },
+    {
+      "id": "q45",
+      "question": "How long is a sprint on Project Kestrel?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "Sprints on Project Kestrel last three weeks",
+      "expect": [
+        "three|3"
+      ],
+      "reject": [
+        "two weeks|2 weeks"
+      ]
+    },
+    {
+      "id": "q46",
+      "question": "What does the Project Kestrel team call its weekly planning meeting?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "called the perch",
+      "expect": [
+        "perch"
+      ]
+    },
+    {
+      "id": "q47",
+      "question": "What has to happen before a Project Kestrel deployment goes out?",
+      "kind": "private",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "evidence": "every deployment must be announced at least one hour in advance",
+      "expect": [
+        "heron-02|staging",
+        "hour"
+      ]
+    },
+    {
+      "id": "q48",
+      "question": "What is the name of the Project Kestrel production server?",
+      "kind": "not-in-docs",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "notInDocs": true
+    },
+    {
+      "id": "q49",
+      "question": "Who is the operations lead on Project Kestrel?",
+      "kind": "not-in-docs",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "notInDocs": true
+    },
+    {
+      "id": "q50",
+      "question": "Which programming language is Project Kestrel written in?",
+      "kind": "not-in-docs",
+      "relevant": [
+        "Project Kestrel Team Handbook"
+      ],
+      "notInDocs": true
+    },
+    {
+      "id": "q51",
+      "question": "How many people work at the Aldine Press today?",
+      "kind": "not-in-docs",
+      "relevant": [
+        "History of the Printing Press"
+      ],
+      "notInDocs": true
     },
     {
       "id": "q36",

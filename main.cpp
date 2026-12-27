@@ -128,7 +128,8 @@ int main() {
     ChunkConfig chunking = chunkConfigFromEnv();
     LOG_INFO("Main", "chunking: " << chunking.words << " words, " << chunking.overlap << " overlap");
     RetrievalConfig retrieval = retrievalConfigFromEnv();
-    LOG_INFO("Main", "retrieval: top " << retrieval.k << " chunks, max cosine distance " << retrieval.maxDistance);
+    LOG_INFO("Main", "retrieval: top " << retrieval.k << " chunks, max cosine distance " << retrieval.maxDistance
+                     << ", max " << retrieval.maxContextWords << " context words");
     if (ollamaUp)
         LOG_INFO("Main", "Ollama ONLINE | embed model: " << ollama.embedModel
                          << " | gen model: " << ollama.genModel);

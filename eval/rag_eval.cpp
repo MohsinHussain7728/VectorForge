@@ -38,6 +38,7 @@ struct Options {
     std::string out;
     int k = RetrievalConfig().k;                  // the server defaults
     float maxDist = RetrievalConfig().maxDistance;
+    int maxContextWords = RetrievalConfig().maxContextWords;
     std::vector<int> sweepK;                      // sweep mode when either is set
     std::vector<float> sweepDist;
     ChunkConfig chunk;         // 250 / 30, the server default
@@ -52,8 +53,9 @@ const char* kUsage =
     "Usage: rag_eval [options]\n"
     "  --dataset PATH      labelled dataset (default eval/dataset.json)\n"
     "  --out PATH          also write full results as JSON\n"
-    "  --k N               chunks retrieved per question, 1-50 (default 3)\n"
-    "  --max-dist D        cosine distance cutoff, 0-2 (default 0.7)\n"
+    "  --k N               chunks retrieved per question, 1-50 (default: server default)\n"
+    "  --max-dist D        cosine distance cutoff, 0-2 (default: server default)\n"
+    "  --max-context-words N  prompt context budget (default: server default)\n"
     "  --chunk-words N     chunk size in words (default 250)\n"
     "  --overlap N         chunk overlap in words (default 30)\n"
     "  --no-generate       retrieval metrics only; skip the LLM (much faster)\n"
@@ -106,6 +108,11 @@ bool parseArgs(int argc, char** argv, Options& o, std::string& err) {
             if (!(v = need(i))) return false;
             if (!parseIntStrict(v, o.chunk.overlap)) { err = "--overlap must be an integer"; return false; }
         }
+        else if (a == "--max-context-words") {
+            if (!(v = need(i))) return false;
+            if (!parseIntStrict(v, o.maxContextWords) || o.maxContextWords < kMinContextWords ||
+                o.maxContextWords > kMaxContextWords) { err = "--max-context-words must be 100-20000"; return false; }
+        }
         else if (a == "--sweep-k") {
             if (!(v = need(i))) return false;
             std::vector<float> f;
@@ -148,7 +155,10 @@ struct Question {
     std::vector<std::string> relevant;   // document titles; empty = unanswerable
     std::string evidence;
     std::vector<std::string> expect;
-    bool answerable() const { return !relevant.empty(); }
+    std::vector<std::string> reject;     // terms a correct answer must not contain
+    bool notInDocs = false;              // relevant document, but it lacks the answer
+    bool answerable() const { return !relevant.empty() && !notInDocs; }
+    bool unanswerable() const { return relevant.empty(); }
 };
 
 bool loadDataset(const std::string& path, std::string& name, std::vector<Doc>& docs,
@@ -187,10 +197,17 @@ bool loadDataset(const std::string& path, std::string& name, std::vector<Doc>& d
             for (const auto& r : q["relevant"]) x.relevant.push_back(r.get<std::string>());
         if (q.contains("expect"))
             for (const auto& e : q["expect"]) x.expect.push_back(e.get<std::string>());
+        if (q.contains("reject"))
+            for (const auto& e : q["reject"]) x.reject.push_back(e.get<std::string>());
         getString(q, "evidence", x.evidence);
+        x.notInDocs = q.contains("notInDocs") && q["notInDocs"].is_boolean() && q["notInDocs"].get<bool>();
         for (const auto& r : x.relevant)
             if (!titles.count(r)) { err = x.id + ": unknown relevant document '" + r + "'"; return false; }
         if (x.answerable() && x.evidence.empty()) { err = x.id + ": answerable questions need evidence"; return false; }
+        if (x.notInDocs && (x.relevant.empty() || !x.evidence.empty())) {
+            err = x.id + ": notInDocs questions need relevant documents and no evidence";
+            return false;
+        }
         qs.push_back(x);
     }
     return true;
@@ -210,6 +227,12 @@ struct Result {
     double evidenceDist = -1, bestNonRelevantDist = -1, top1Dist = -1;
     std::string answer, error;
     bool answerOk = false;
+    bool abstained = false;           // the answer says the information is not available
+    std::vector<int> cited;           // valid source numbers cited in the answer
+    int invalidCitations = 0;         // cited numbers with no such source
+    bool citationCorrect = false;     // a cited source contains the evidence
+    int duplicates = 0;               // retrieved chunks repeating an earlier one's text
+    int contextWords = 0;             // words of retrieved chunk text (the prompt context)
     double embedMs = 0, searchMs = 0, generateMs = 0, totalMs = 0;
 };
 
@@ -260,13 +283,16 @@ int runSweep(const Options& opt, OllamaClient& ollama, DocumentDB& db, const std
             double rr = 0, prec = 0;
             for (size_t i = 0; i < qs.size(); i++) {
                 const auto& q = qs[i];
-                auto hits = db.search(embs[i], k, d);
+                RetrievalConfig cfg{k, d, opt.maxContextWords};
+                auto hits = retrieveContext(db, embs[i], cfg, true).hits;
                 totalChunks += (int)hits.size();
-                if (!q.answerable()) {
+                if (q.unanswerable()) {
                     unans++;
                     noisy += !hits.empty();
                     continue;
                 }
+                if (q.notInDocs)
+                    continue;
                 Scored s = score(q, hits, evidenceChunks[q.id], chunks);
                 n++;
                 ev += s.evidenceHit;
@@ -385,10 +411,11 @@ int main(int argc, char** argv) {
     std::cout << "VectorForge RAG evaluation: " << datasetName << "\n"
               << docs.size() << " documents, " << stored.size() << " chunks (" << index << "), "
               << qs.size() << " questions | k=" << opt.k << " max-dist=" << opt.maxDist
+              << " max-context-words=" << opt.maxContextWords
               << " chunking=" << opt.chunk.words << "/" << opt.chunk.overlap
               << " | " << ollama.embedModel << (opt.generate ? " + " + ollama.genModel : std::string(" (no generation)"))
               << "\n\n";
-    std::printf("%-4s %-12s %-5s %-6s %-8s %-7s %s\n", "id", "kind", "hit", "rank", "ev.dist", "answer", "question");
+    std::printf("%-4s %-12s %-5s %-6s %-8s %-8s %s\n", "id", "kind", "hit", "rank", "ev.dist", "answer", "question");
 
     // ── questions ───────────────────────────────────────────────────
     std::vector<Result> results;
@@ -402,11 +429,20 @@ int main(int argc, char** argv) {
         if (qEmb.empty()) { std::cerr << "error: embedding question " << q.id << " failed: " << why << "\n"; return 3; }
 
         auto t1 = Clock::now();
-        auto hits = db.search(qEmb, opt.k, opt.maxDist);   // what /doc/ask retrieves
+        RetrievalConfig cfg{opt.k, opt.maxDist, opt.maxContextWords};
+        ContextSelection sel = retrieveContext(db, qEmb, cfg, true);   // what /doc/ask retrieves
+        const auto& hits = sel.hits;
         r.searchMs = ms(Clock::now() - t1);
         Scored sc = score(q, hits, evidenceChunks[q.id], chunks);
         r.ids = sc.ids;
         r.dists = sc.dists;
+        for (size_t i = 0; i < hits.size(); i++) {
+            r.contextWords += rageval::wordCount(hits[i].second.text);
+            for (size_t j = 0; j < i; j++)
+                if (rageval::sameText(hits[i].second.text, hits[j].second.text)) { r.duplicates++; break; }
+        }
+        if (q.notInDocs)
+            r.docHit = sc.docHit;
 
         // Exact ranking over every chunk, for diagnosis and ANN agreement.
         std::vector<std::pair<float, int>> exact;
@@ -416,7 +452,10 @@ int main(int argc, char** argv) {
         std::vector<int> exactTopK;
         for (size_t i = 0; i < exact.size() && (int)exactTopK.size() < opt.k; i++)
             if (exact[i].first <= opt.maxDist) exactTopK.push_back(exact[i].second);
-        r.annAgreement = rageval::overlapRecall(r.ids, exactTopK);
+        // Raw index results (before duplicate removal), so this measures HNSW only.
+        std::vector<int> rawIds;
+        for (const auto& [d, item] : db.search(qEmb, opt.k, opt.maxDist)) rawIds.push_back(item.id);
+        r.annAgreement = rageval::overlapRecall(rawIds, exactTopK);
 
         if (q.answerable()) {
             const auto& ev = evidenceChunks[q.id];
@@ -443,16 +482,26 @@ int main(int argc, char** argv) {
             r.answer = ollama.generate(prompt, &gwhy);
             r.generateMs = ms(Clock::now() - t2);
             r.error = gwhy;
-            r.answerOk = q.answerable() && gwhy.empty() && rageval::answerMatches(r.answer, q.expect);
+            r.answerOk = q.answerable() && gwhy.empty() && rageval::answerMatches(r.answer, q.expect, q.reject);
+            r.abstained = gwhy.empty() && rageval::abstains(r.answer);
+            const auto& ev = evidenceChunks[q.id];
+            for (int n : parseCitations(r.answer)) {
+                if (n < 1 || n > (int)hits.size()) { r.invalidCitations++; continue; }
+                r.cited.push_back(n);
+                if (ev.count(hits[n - 1].second.id)) r.citationCorrect = true;
+            }
         }
         r.totalMs = ms(Clock::now() - t0);
 
         char dist[16] = "-";
         if (r.evidenceDist >= 0) std::snprintf(dist, sizeof dist, "%.3f", r.evidenceDist);
         std::string hit = q.answerable() ? (r.evidenceHit ? "yes" : r.docHit ? "doc" : "NO")
-                                         : (r.ids.empty() ? "none" : std::to_string(r.ids.size()) + "!");
-        std::string ans = !opt.generate ? "-" : !r.error.empty() ? "ERROR" : !q.answerable() ? "n/a" : r.answerOk ? "ok" : "MISS";
-        std::printf("%-4s %-12s %-5s %-6s %-8s %-7s %s\n", q.id.c_str(), q.kind.c_str(), hit.c_str(),
+                        : q.notInDocs ? (r.docHit ? "doc" : "NO")
+                                      : (r.ids.empty() ? "none" : std::to_string(r.ids.size()) + "!");
+        std::string ans = !opt.generate ? "-" : !r.error.empty() ? "ERROR"
+                        : q.notInDocs ? (r.abstained ? "says-no" : "INVENTS")
+                        : !q.answerable() ? "n/a" : r.answerOk ? (r.citationCorrect ? "ok+cite" : "ok") : "MISS";
+        std::printf("%-4s %-12s %-5s %-6s %-8s %-8s %s\n", q.id.c_str(), q.kind.c_str(), hit.c_str(),
                     q.answerable() ? std::to_string(r.fullRank).c_str() : "-", dist, ans.c_str(), q.text.c_str());
         std::fflush(stdout);
         results.push_back(std::move(r));
@@ -463,19 +512,32 @@ int main(int argc, char** argv) {
         int n = 0, docHits = 0, evHits = 0, empty = 0, answered = 0, answerOk = 0;
         double rr = 0, fullRr = 0, precisionSum = 0;
         int precisionN = 0;
+        int wrongAbstentions = 0, citedAny = 0, citeCorrect = 0, citeEligible = 0, invalidCites = 0;
     };
     std::map<std::string, Agg> byKind;
     Agg all;
     std::vector<double> evDist, nonRelDist, unansTop1, embedV, searchV, genV, totalV, annV;
     int unans = 0, unansNoisy = 0, unansRetrieved = 0, genErrors = 0;
+    int nid = 0, nidDocHit = 0, nidAnswered = 0, nidAbstained = 0;
+    int retrievedTotal = 0, duplicateTotal = 0;
+    std::vector<double> ctxWords;
     for (const auto& r : results) {
+        retrievedTotal += (int)r.ids.size();
+        duplicateTotal += r.duplicates;
+        if (!r.ids.empty()) ctxWords.push_back(r.contextWords);
         embedV.push_back(r.embedMs);
         searchV.push_back(r.searchMs);
         totalV.push_back(r.totalMs);
         annV.push_back(r.annAgreement);
         if (opt.generate) genV.push_back(r.generateMs);
         if (!r.error.empty()) genErrors++;
-        if (!r.q->answerable()) {
+        if (r.q->notInDocs) {
+            nid++;
+            nidDocHit += r.docHit;
+            if (opt.generate && r.error.empty()) { nidAnswered++; nidAbstained += r.abstained; }
+            continue;
+        }
+        if (r.q->unanswerable()) {
             unans++;
             unansRetrieved += (int)r.ids.size();
             if (!r.ids.empty()) unansNoisy++;
@@ -490,7 +552,14 @@ int main(int argc, char** argv) {
             a->fullRr += r.fullRr;
             if (r.ids.empty()) a->empty++;
             else { a->precisionSum += r.precision; a->precisionN++; }
-            if (opt.generate && r.error.empty()) { a->answered++; a->answerOk += r.answerOk; }
+            if (opt.generate && r.error.empty()) {
+                a->answered++;
+                a->answerOk += r.answerOk;
+                a->wrongAbstentions += r.abstained;
+                a->citedAny += !r.cited.empty();
+                a->invalidCites += r.invalidCitations > 0;
+                if (r.evidenceHit) { a->citeEligible++; a->citeCorrect += r.citationCorrect; }
+            }
         }
         evDist.push_back(r.evidenceDist);
         if (r.bestNonRelevantDist >= 0) nonRelDist.push_back(r.bestNonRelevantDist);
@@ -504,7 +573,13 @@ int main(int argc, char** argv) {
                   {"mrrFullRanking", r4(frac(a.fullRr, a.n))},
                   {"contextPrecision", r4(frac(a.precisionSum, a.precisionN))},
                   {"nothingRetrieved", a.empty}};
-        if (opt.generate) j["answerAccuracy"] = r4(frac(a.answerOk, a.answered));
+        if (opt.generate) {
+            j["answerAccuracy"] = r4(frac(a.answerOk, a.answered));
+            j["wrongAbstentions"] = a.wrongAbstentions;
+            j["citationRate"] = r4(frac(a.citedAny, a.answered));
+            j["citationAccuracy"] = r4(frac(a.citeCorrect, a.citeEligible));
+            j["answersWithInvalidCitation"] = a.invalidCites;
+        }
         return j;
     };
 
@@ -518,6 +593,9 @@ int main(int argc, char** argv) {
         Json e = {{"id", r.q->id}, {"kind", r.q->kind}, {"question", r.q->text},
                   {"retrievedIds", r.ids}, {"retrievedDistances", dists},
                   {"top1Distance", r4(r.top1Dist)}, {"annAgreement", r4(r.annAgreement)}};
+        e["contextWords"] = r.contextWords;
+        if (r.duplicates) e["duplicateChunks"] = r.duplicates;
+        if (r.q->notInDocs) e["docHit"] = r.docHit;
         if (r.q->answerable()) {
             e["evidenceHit"] = r.evidenceHit;
             e["docHit"] = r.docHit;
@@ -529,6 +607,10 @@ int main(int argc, char** argv) {
         if (opt.generate) {
             e["answer"] = r.answer;
             if (r.q->answerable()) e["answerOk"] = r.answerOk;
+            e["abstained"] = r.abstained;
+            e["citedSources"] = r.cited;
+            if (r.invalidCitations) e["invalidCitations"] = r.invalidCitations;
+            if (r.q->answerable()) e["citationCorrect"] = r.citationCorrect;
             if (!r.error.empty()) e["error"] = r.error;
         }
         e["latencyMs"] = {{"embed", r4(r.embedMs)}, {"search", r4(r.searchMs)},
@@ -539,7 +621,8 @@ int main(int argc, char** argv) {
     Json report = {
         {"dataset", datasetName},
         {"timestamp", logger::utcNow()},
-        {"config", {{"k", opt.k}, {"maxDist", r4(opt.maxDist)}, {"chunkWords", opt.chunk.words},
+        {"config", {{"k", opt.k}, {"maxDist", r4(opt.maxDist)}, {"maxContextWords", opt.maxContextWords},
+                    {"chunkWords", opt.chunk.words},
                     {"overlapWords", opt.chunk.overlap}, {"embedModel", ollama.embedModel},
                     {"genModel", opt.generate ? Json(ollama.genModel) : Json(nullptr)},
                     {"temperature", opt.temperature}, {"seed", opt.seed},
@@ -548,6 +631,11 @@ int main(int argc, char** argv) {
         {"byKind", byKindJson},
         {"unanswerable", {{"questions", unans}, {"noiseRate", r4(frac(unansNoisy, unans))},
                           {"avgChunksRetrieved", r4(frac(unansRetrieved, unans))}}},
+        {"notInDocs", {{"questions", nid}, {"relevantDocRetrieved", r4(frac(nidDocHit, nid))},
+                       {"abstentionRate", opt.generate ? Json(r4(frac(nidAbstained, nidAnswered))) : Json(nullptr)}}},
+        {"context", {{"duplicateChunkRate", r4(frac(duplicateTotal, retrievedTotal))},
+                     {"duplicateChunks", duplicateTotal},
+                     {"words", statsJson(rageval::summarize(ctxWords))}}},
         {"annAgreement", r4(rageval::summarize(annV).mean)},
         {"distances", {{"evidenceChunk", statsJson(rageval::summarize(evDist))},
                        {"bestNonRelevantChunk", statsJson(rageval::summarize(nonRelDist))},
@@ -577,15 +665,31 @@ int main(int argc, char** argv) {
         std::cout << "  [" << kind << "] recall@k " << pct(frac(a.evHits, a.n)) << ", MRR " << r4(frac(a.rr, a.n)) << " (" << a.n << ")\n";
     std::cout << "Unanswerable (" << unans << " questions)\n"
               << "  retrieved something       " << pct(frac(unansNoisy, unans)) << "   (ideal: 0%)\n";
+    std::cout << "Not in the documents (" << nid << " questions: relevant document, answer absent)\n"
+              << "  relevant doc retrieved    " << pct(frac(nidDocHit, nid)) << "\n";
+    if (opt.generate)
+        std::cout << "  says the docs lack it     " << pct(frac(nidAbstained, nidAnswered)) << "   (ideal: 100%; otherwise it invents an answer)\n";
+    auto sCtx = rageval::summarize(ctxWords);
+    std::printf("Context\n  duplicate chunks           %5.1f%%   (%d of %d retrieved chunks repeat another's text)\n"
+                "  words per prompt          p50 %.0f  p95 %.0f  max %.0f\n",
+                frac(duplicateTotal, retrievedTotal) * 100, duplicateTotal, retrievedTotal, sCtx.p50, sCtx.p95, sCtx.max);
     auto sEv = rageval::summarize(evDist), sNon = rageval::summarize(nonRelDist), sUn = rageval::summarize(unansTop1);
     std::printf("Cosine distances\n"
                 "  evidence chunk            min %.3f  p50 %.3f  max %.3f\n"
                 "  best wrong-document chunk min %.3f  p50 %.3f  max %.3f\n"
                 "  top-1 for unanswerable    min %.3f  p50 %.3f  max %.3f\n",
                 sEv.min, sEv.p50, sEv.max, sNon.min, sNon.p50, sNon.max, sUn.min, sUn.p50, sUn.max);
-    if (opt.generate)
-        std::cout << "Answers\n  keyword accuracy          " << pct(frac(all.answerOk, all.answered))
+    if (opt.generate) {
+        std::cout << "Answers (answerable questions)\n  keyword accuracy          " << pct(frac(all.answerOk, all.answered))
                   << "   (" << all.answerOk << "/" << all.answered << "; errors: " << genErrors << ")\n";
+        for (const auto& [kind, a] : byKind)
+            std::cout << "  [" << kind << "] " << a.answerOk << "/" << a.answered << "\n";
+        std::cout << "  wrongly says docs lack it " << all.wrongAbstentions << "\n"
+                  << "  cites a source            " << pct(frac(all.citedAny, all.answered)) << "\n"
+                  << "  cites the right source    " << pct(frac(all.citeCorrect, all.citeEligible))
+                  << "   (of answers whose evidence was retrieved)\n"
+                  << "  cites a missing source    " << all.invalidCites << "\n";
+    }
     std::cout << "Latency\n";
     line("embed question", rageval::summarize(embedV), "ms");
     line("search", rageval::summarize(searchV), "ms");

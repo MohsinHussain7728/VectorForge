@@ -783,7 +783,7 @@ You should see something similar to:
 2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
 2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 9 documents (11 chunks) | HNSW + KD-Tree + BruteForce
 2026-12-17T10:15:03.164Z INFO  [Main] chunking: 250 words, 30 overlap
-2026-12-17T10:15:03.164Z INFO  [Main] retrieval: top 3 chunks, max cosine distance 0.5
+2026-12-17T10:15:03.164Z INFO  [Main] retrieval: top 3 chunks, max cosine distance 0.5, max 1500 context words
 2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
 ```
 
@@ -966,21 +966,22 @@ Behind the scenes:
 4. DocumentDB Search
         │
         ▼
-5. Retrieve Relevant Chunks
+5. Retrieve Relevant Chunks (top k within maxDistance,
+   near duplicates removed, within the word budget)
         │
         ▼
-6. Build Context Prompt
+6. Build Prompt with numbered sources [1], [2], ...
         │
         ▼
 7. llama3.2
         │
         ▼
-8. Generated Answer
+8. Generated Answer citing its sources, e.g. "... oxygen [1]."
 ```
 
-The retrieved document chunks are provided to the LLM as context.
+The retrieved chunks are given to the LLM as numbered sources. The prompt tells it that the sources are the authority on what the documents say, to cite the source number after each fact, and to say so when the sources do not contain the answer instead of making one up. When nothing relevant is retrieved, the question is sent on its own and the model answers from its general knowledge.
 
-The UI also displays the retrieved context so you can see which document chunks were used.
+The UI shows the retrieved chunks as #1, #2, ..., the same numbers the answer cites.
 
 ---
 
@@ -1168,8 +1169,8 @@ http://localhost:8080
 | `GET` | `/doc/count` | — | `{"documents": n, "chunks": m}` |
 | `DELETE` | `/doc/delete/:id` | — | Delete one chunk |
 | `POST` | `/doc/bulk-delete` | `{"ids":[chunk ids], "docIds":[document ids]}` | Delete many chunks/documents, all or nothing |
-| `POST` | `/doc/search` | `{"question":"...", "k":3, "maxDistance":0.5}` (both optional) | Semantic document search |
-| `POST` | `/doc/ask` | `{"question":"...", "k":3, "maxDistance":0.5}` (both optional) | RAG: retrieve + generate |
+| `POST` | `/doc/search` | `{"question":"...", "k":3, "maxDistance":0.5}` (all optional) | Semantic document search |
+| `POST` | `/doc/ask` | `{"question":"...", "k":3, "maxDistance":0.5, "maxContextWords":1500}` (all optional) | RAG: retrieve + generate, with cited sources |
 | `GET` | `/status` | — | Ollama status and model information |
 
 ### Documents and Metadata
@@ -1222,6 +1223,38 @@ $env:VF_RAG_MAX_DISTANCE = "0.7"   # Sprint 4 behaviour: include weaker matches
 ```
 
 The default was chosen with the evaluation harness (see [Retrieval Settings Results](#sprint-5-task-2-retrieval-settings)). Until Sprint 5 it was a fixed `0.7`, which in practice let off-topic chunks into almost every prompt. A different embedding model or very different documents can shift distances: re-run the sweep before relying on the default.
+
+### Context Selection, Sources and Citations
+
+Before the chunks go into the prompt, `/doc/ask` (and `/doc/search`, without the word budget) applies two rules, implemented once in `retrieveContext()` in `src/rag.cpp` and shared with the evaluation harness:
+
+- **Near duplicates are dropped.** A chunk is skipped when at least 90% of the 3-word sequences of the shorter text also appear in a chunk already chosen (case and punctuation ignored), for example the same document uploaded twice. Twice `k` candidates are searched so the next-best chunk can take its place. Chunks that only share their 30-word overlap are not duplicates.
+- **A word budget caps the context:** `maxContextWords`, default 1500. Chunks are added in rank order until the next one would exceed it; a smaller chunk further down is not pulled ahead. The best chunk is always kept: if it alone is longer than the budget, it is cut and ends with `[...]`.
+
+Why a budget: Ollama runs `llama3.2` with a **4096-token context window** by default (see `ollama ps`), much less than the model supports. A longer prompt is not rejected; its **beginning is silently cut**. In a test, a 6,000-word prompt was cut to about 2,050 tokens, which removed the instructions and the fact the question asked about. 1500 words of sources plus instructions and question stays under that limit, while the default `k = 3` with 250-word chunks uses at most about 750. Raise it only if you also raise Ollama's context length (for example `OLLAMA_CONTEXT_LENGTH`).
+
+```powershell
+$env:VF_RAG_MAX_CONTEXT_WORDS = "800"   # 100-20000; invalid values are logged and ignored
+.\db.exe
+```
+
+The `/doc/ask` response numbers the sources and reports what was selected:
+
+```json
+{
+  "answer": "Plants release oxygen as a by-product of photosynthesis [1].",
+  "contexts": [{"id": 1, "title": "Photosynthesis", "text": "...", "distance": 0.21, "docId": 1, "docTitle": "Photosynthesis", "source": 1}],
+  "citations": [1],
+  "k": 3, "maxDistance": 0.5, "maxContextWords": 1500,
+  "context": {"words": 31, "duplicatesDropped": 1, "droppedForBudget": 0, "truncated": false}
+}
+```
+
+- `source`: the number this chunk has in the prompt; `contexts[i]` is source `i + 1`.
+- `citations`: the source numbers the answer cites, in order of first mention. Numbers that are not a source (such as `[2010]` or `[7]` with two sources) are left out.
+- `context`: words of source text in the prompt, near duplicates dropped, chunks left out for the budget, and whether the first chunk was cut.
+
+Citations come from a small local model: they are usually right (93% in the evaluation) but not guaranteed, so check the cited chunk when it matters.
 
 ### Bulk Operations
 
@@ -1296,6 +1329,7 @@ Every endpoint returns JSON (`Content-Type: application/json`).
 | `k` (vector search) | Integer from 1 to 1000 (default 5) |
 | `k` (documents) | Integer from 1 to 50 (default 3, or `VF_RAG_TOP_K`) |
 | `maxDistance` (documents) | Number greater than 0, at most 2 (default 0.5, or `VF_RAG_MAX_DISTANCE`) |
+| `maxContextWords` (`/doc/ask`) | Integer from 100 to 20000 (default 1500, or `VF_RAG_MAX_CONTEXT_WORDS`) |
 | `metric` | `cosine` (default), `euclidean` or `manhattan` |
 | `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
 | `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
@@ -1348,24 +1382,25 @@ Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet 
 .\eval\run_eval.ps1                                   # full run (about 3-4 minutes)
 .\eval\run_eval.ps1 --no-generate                     # retrieval only (about 30 seconds)
 .\eval\run_eval.ps1 --k 5 --out eval/results/k5.json  # try a setting and save the results
-.\eval\run_eval.ps1 --help                            # all options (k, max-dist, chunking, seed, ...)
+.\eval\run_eval.ps1 --help                            # all options (k, max-dist, max-context-words, chunking, seed, ...)
 
 # retrieval-only grid: one row per (k, max-dist) pair, questions embedded once
 .\eval\run_eval.ps1 --sweep-k 1,2,3,5 --sweep-max-dist 0.45,0.5,0.55,0.7
 ```
 
-The harness runs the server's own code: `chunkText` → `embed` → `DocumentDB::search` → `buildRagPrompt` (shared with `/doc/ask`) → `generate`. Generation uses temperature 0 and a fixed seed.
+The harness runs the server's own code: `chunkText` → `embed` → `retrieveContext` → `buildRagPrompt` → `generate`, the same functions `/doc/ask` uses. Generation uses temperature 0 and a fixed seed.
 
-**Dataset** (`eval/dataset.json`): 11 original documents, two of them long enough to be split into chunks, with deliberate near-misses (photosynthesis vs respiration, TCP vs UDP). It has 44 questions:
+**Dataset** (`eval/dataset.json`, `vectorforge-rag-v2` since Sprint 5 Task 3): 11 original documents plus an exact second copy of one of them (as if uploaded twice), two long enough to be split into chunks, with deliberate near-misses (photosynthesis vs respiration, TCP vs UDP). It has 51 questions:
 
 | Kind | Count | Purpose |
 |---|---|---|
 | `direct` | 33 | Ask about a fact in one document |
 | `paraphrase` | 2 | Share few words with the source text |
-| `private` | 5 | About a fictional handbook, so only the documents can answer them, not the model's own knowledge |
+| `private` | 8 | About a fictional handbook, so only the documents can answer them, not the model's own knowledge |
+| `not-in-docs` | 4 | About the handbook, but the answer is not in it: the right answer says so |
 | `unanswerable` | 4 | No document is relevant; ideally nothing is retrieved |
 
-Each answerable question names an **evidence** phrase that the correct chunk must contain, and **expected terms** the answer must mention (`|` separates alternatives).
+Each answerable question names an **evidence** phrase that the correct chunk must contain, **expected terms** the answer must mention (`|` separates alternatives), and optionally **reject terms** it must not contain (for example the textbook figure where the document gives a different one).
 
 **Metrics:**
 
@@ -1378,12 +1413,17 @@ Each answerable question names an **evidence** phrase that the correct chunk mus
 | unanswerable noise | Share of unanswerable questions that still retrieved chunks |
 | HNSW agreement | Overlap of the HNSW results with exact brute-force search |
 | distances | Cosine distance of the evidence chunk, the best wrong-document chunk and the top hit on unanswerable questions; the data for choosing a threshold |
-| answer accuracy | Answers containing all expected terms |
+| not-in-docs abstention | Share of `not-in-docs` questions answered with "the documents do not cover this" rather than an invented answer (phrase match) |
+| duplicate chunks | Retrieved chunks whose text repeats a chunk already in the same prompt |
+| context words | Words of source text per prompt (p50/p95/max) |
+| answer accuracy | Answers containing all expected terms and no reject term |
+| wrong abstentions | Answerable questions answered with "the documents do not cover this" |
+| citation rate / accuracy | Answers that cite a source; and of those whose evidence was retrieved, answers citing the chunk with the evidence |
 | latency | p50/p95 for question embedding, search, generation and end to end |
 
 ## Baseline (Sprint 4 pipeline)
 
-Recorded in `eval/results/baseline.json` with `k=3`, `max-dist=0.7`, `250/30` chunking, `nomic-embed-text` + `llama3.2`, on the development machine (Windows):
+Recorded in `eval/results/baseline.json` on dataset v1 (the 11 documents and 44 questions before Task 3; this section and Task 2 use it) with `k=3`, `max-dist=0.7`, `250/30` chunking, `nomic-embed-text` + `llama3.2`, on the development machine (Windows):
 
 | Metric | Value |
 |---|---|
@@ -1430,6 +1470,35 @@ The sweep (`eval/results/sweep-250-30.json`, k 1–5 × max distance 0.45–0.7)
 
   Shorter prompts also made generation faster in this run (p50 4.3 s → 2.8 s), though latency varies between runs.
 - **Caveats:** the 0.05 margin either side of 0.5 comes from 44 questions written for this project. Re-tune after changing the embedding model or adding very different documents.
+
+## Sprint 5 Task 3: Context, Sources and Citations
+
+Same settings (`k=3`, `max-dist=0.5`, `250/30` chunking), dataset v2. Before: the Task 2 pipeline (`eval/results/task3-before.json`). After: duplicate removal, the word budget and the citation prompt (`eval/results/task3-after.json`):
+
+| Metric | Before | After |
+|---|---|---|
+| Evidence recall@3 | 97.7% | 97.7% |
+| Context precision | 78.3% | 75.6% |
+| Duplicate chunks in prompts | 8.4% (8 of 95) | **0%** |
+| Context words p50 / max | 250 / 610 | 246 / 610 |
+| Answer accuracy | 41/43 | 41/43 |
+| Answers citing a source | 0% | **93.0%** |
+| ... citing the chunk with the evidence | – | 92.9% |
+| Citation of a non-existent source | – | 1 |
+| Not-in-docs: says the documents lack it | 4/4 | 3/4 |
+| Answerable, but says the documents lack it | 0 | 1 |
+| Unanswerable noise | 0% | 0% |
+| Generate latency p50 / p95 | 2.8 / 14.2 s | 5.4 / 13.0 s |
+
+- **Every answer can now be traced to a chunk.** Before, the prompt told the model not to mention the context at all.
+- **Duplicates are gone.** The questions about the twice-uploaded document had both copies in their prompt; now the next-best chunk takes the second place. That chunk is usually from another document, which is why context precision dips slightly: the copy counted as the "right document".
+- **The budget changes nothing at the defaults** (the largest prompt has 610 words of sources); it guards against large `k`, large chunks or long documents overflowing Ollama's 4096-token window.
+- **Remaining failures, as read from the answers:**
+  - "How many ATP does aerobic respiration yield?" still gets the textbook "36-38 [1]" although source [1] says 30 to 32. The "follow the source" instruction did not override the model's prior; now the wrong figure even carries a citation.
+  - "What is the rule of 72?" is a retrieval miss in both runs (only sourdough chunks are retrieved). Before, the model answered from its own knowledge despite the prompt; now it says the documents do not cover it, which is accurate about the sources it was given.
+  - "Who is the operations lead?" is scored as invented, but the answer names nobody: it restates that the operations lead signs off purchases over 150 euros without saying the name is missing. The phrase-based detector cannot tell evasion from invention.
+  - "What must happen before a deployment?" cites `[2]` with only one source and still misses the staging-server half of the answer, as before.
+- **Latency:** answers are not longer (median 17 words in both runs), so the slower p50 is from the roughly 100 words of instructions added to every prompt, run-to-run variation, or both; this was not separated.
 
 **Reproducibility:** retrieval metrics are identical between runs (embeddings are deterministic). Answers are nearly identical: 43 of 44 matched word for word in a repeat run, because Ollama does not guarantee bit-identical output even at temperature 0. Latency varies with machine load; the first run after Ollama starts can be much slower.
 

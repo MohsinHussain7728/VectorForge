@@ -446,20 +446,39 @@ TEST(retrieval_config_validation) {
     CHECK(why.find("maxDistance") != std::string::npos);
     CHECK(!validateRetrievalConfig({3, 2.0001f}));
     CHECK(!validateRetrievalConfig({3, std::nanf("")}));
+    CHECK(validateRetrievalConfig({3, 0.5f, kMinContextWords}));
+    CHECK(validateRetrievalConfig({3, 0.5f, kMaxContextWords}));
+    CHECK(!validateRetrievalConfig({3, 0.5f, kMinContextWords - 1}, &why));
+    CHECK(why.find("maxContextWords") != std::string::npos);
+    CHECK(!validateRetrievalConfig({3, 0.5f, kMaxContextWords + 1}));
 }
 
 TEST(retrieval_config_from_env) {
     setEnv("VF_RAG_TOP_K", "");
     setEnv("VF_RAG_MAX_DISTANCE", "");
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "");
     RetrievalConfig d = retrievalConfigFromEnv();
     CHECK_EQ(d.k, 3);
     CHECK_EQ(d.maxDistance, 0.5f);
+    CHECK_EQ(d.maxContextWords, 1500);
 
     setEnv("VF_RAG_TOP_K", "5");
     setEnv("VF_RAG_MAX_DISTANCE", "0.55");
     RetrievalConfig c = retrievalConfigFromEnv();
     CHECK_EQ(c.k, 5);
     CHECK_EQ(c.maxDistance, 0.55f);
+    CHECK_EQ(c.maxContextWords, 1500);
+
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "800");
+    CHECK_EQ(retrievalConfigFromEnv().maxContextWords, 800);
+    for (const char* bad : {"50", "99999", "1.5e3x", "lots"}) {
+        setEnv("VF_RAG_MAX_CONTEXT_WORDS", bad);
+        std::string log = captureLog([&] { c = retrievalConfigFromEnv(); });
+        CHECK_EQ(c.maxContextWords, 1500);
+        CHECK_EQ(c.k, 3);                // any invalid value: all defaults
+        CHECK(log.find("ignored") != std::string::npos);
+    }
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "");
 
     for (auto [k, dist] : {std::pair<const char*, const char*>{"0", "0.5"}, {"5", "abc"}, {"5", "3"}, {"x", "0.5"}}) {
         setEnv("VF_RAG_TOP_K", k);
@@ -471,4 +490,5 @@ TEST(retrieval_config_from_env) {
     }
     setEnv("VF_RAG_TOP_K", "");
     setEnv("VF_RAG_MAX_DISTANCE", "");
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "");
 }

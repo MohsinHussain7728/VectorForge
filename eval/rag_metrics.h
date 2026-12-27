@@ -32,11 +32,67 @@ inline bool termMatches(const std::string& answer, const std::string& term) {
     }
 }
 
-// True if every term matches (no terms: true).
-inline bool answerMatches(const std::string& answer, const std::vector<std::string>& terms) {
+// True if every term matches (no terms: true) and no reject term does.
+// Reject terms catch answers that contradict the document while still
+// mentioning its words ("36 to 38 ATP, not 30 to 32 as the context says").
+inline bool answerMatches(const std::string& answer, const std::vector<std::string>& terms,
+                          const std::vector<std::string>& reject = {}) {
     for (const auto& t : terms)
         if (!termMatches(answer, t)) return false;
+    for (const auto& t : reject)
+        if (termMatches(answer, t)) return false;
     return true;
+}
+
+// True if the answer says the information is not available, e.g. "the
+// documents do not mention ...". Used for questions whose relevant document
+// lacks the answer: saying so is right, inventing an answer is wrong.
+inline bool abstains(const std::string& answer) {
+    static const char* const phrases[] = {
+        "not mention", "n't mention", "not specif", "n't specif", "not say", "n't say",
+        "not state", "n't state", "not provide", "n't provide", "not include", "n't include",
+        "not contain", "n't contain", "not cover", "n't cover", "not given", "not listed",
+        "no information", "no mention", "no details", "not available", "not known",
+        "don't know", "do not know", "unknown", "not found", "not in the",
+        "n't have information", "n't have enough information", "n't have any information",
+        "n't have specific", "n't have details", "n't find", "not find", "unable to find",
+        "not able to find",
+    };
+    std::string a = lower(answer);
+    for (size_t i = 0; i < a.size(); i++)   // curly apostrophe -> '
+        if (static_cast<unsigned char>(a[i]) == 0xE2 && i + 2 < a.size() &&
+            static_cast<unsigned char>(a[i + 1]) == 0x80 && static_cast<unsigned char>(a[i + 2]) == 0x99)
+            a.replace(i, 3, "'");
+    for (const char* p : phrases)
+        if (a.find(p) != std::string::npos) return true;
+    return false;
+}
+
+// Whitespace-separated words.
+inline int wordCount(const std::string& s) {
+    int n = 0;
+    bool in = false;
+    for (unsigned char c : s) {
+        bool sp = std::isspace(c) != 0;
+        if (!sp && !in) n++;
+        in = !sp;
+    }
+    return n;
+}
+
+// Same text ignoring case and whitespace differences.
+inline bool sameText(const std::string& a, const std::string& b) {
+    auto norm = [](const std::string& s) {
+        std::string out;
+        bool space = false;
+        for (unsigned char c : s) {
+            if (std::isspace(c)) { space = !out.empty(); continue; }
+            if (space) { out += ' '; space = false; }
+            out += static_cast<char>(std::tolower(c));
+        }
+        return out;
+    };
+    return norm(a) == norm(b);
 }
 
 // 1/rank of the first relevant result (ranks start at 1), or 0 if none.
