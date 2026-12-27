@@ -192,10 +192,10 @@ ContextSelection selectContext(const std::vector<std::pair<float, DocItem>>& can
 }
 
 ContextSelection retrieveContext(DocumentDB& db, const std::vector<float>& question,
-                                 const RetrievalConfig& cfg, bool applyBudget)
+                                 const RetrievalConfig& cfg, bool applyBudget, const SearchFilter& filter)
 {
     // Twice as many candidates as needed, so dropped duplicates can be replaced.
-    auto candidates = db.search(question, std::min(2 * cfg.k, 2 * kMaxTopK), cfg.maxDistance);
+    auto candidates = db.search(question, std::min(2 * cfg.k, 2 * kMaxTopK), cfg.maxDistance, filter);
     return selectContext(candidates, cfg.k, applyBudget ? cfg.maxContextWords : 0);
 }
 

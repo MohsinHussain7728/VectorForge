@@ -941,6 +941,8 @@ Example:
 What is dynamic programming?
 ```
 
+To answer from one document only, choose it in the **All documents** list above the button (it sends a `docIds` filter, see [Filtering by Document](#filtering-by-document-metadata-filters)). The list is refreshed each time you open the tab. If no passage of the chosen document is close enough to the question, the answer says so and comes from the model's general knowledge.
+
 Click:
 
 ```text
@@ -1169,8 +1171,8 @@ http://localhost:8080
 | `GET` | `/doc/count` | — | `{"documents": n, "chunks": m}` |
 | `DELETE` | `/doc/delete/:id` | — | Delete one chunk |
 | `POST` | `/doc/bulk-delete` | `{"ids":[chunk ids], "docIds":[document ids]}` | Delete many chunks/documents, all or nothing |
-| `POST` | `/doc/search` | `{"question":"...", "k":3, "maxDistance":0.5}` (all optional) | Semantic document search |
-| `POST` | `/doc/ask` | `{"question":"...", "k":3, "maxDistance":0.5, "maxContextWords":1500}` (all optional) | RAG: retrieve + generate, with cited sources |
+| `POST` | `/doc/search` | `{"question":"...", "k":3, "maxDistance":0.5, "filter":{...}}` (all but `question` optional) | Semantic document search |
+| `POST` | `/doc/ask` | `{"question":"...", "k":3, "maxDistance":0.5, "maxContextWords":1500, "filter":{...}}` (all but `question` optional) | RAG: retrieve + generate, with cited sources |
 | `GET` | `/status` | — | Ollama status and model information |
 
 ### Documents and Metadata
@@ -1256,6 +1258,26 @@ The `/doc/ask` response numbers the sources and reports what was selected:
 
 Citations come from a small local model: they are usually right (93% in the evaluation) but not guaranteed, so check the cited chunk when it matters.
 
+### Filtering by Document (metadata filters)
+
+`/doc/search` and `/doc/ask` can be limited to some documents with `"filter"`:
+
+```json
+{"question": "What is the staging server called?", "filter": {"docIds": [2]}}
+{"question": "...", "filter": {"sourceTypes": ["pdf", "md"]}}
+{"question": "...", "filter": {"docIds": [1, 2], "sourceTypes": ["md"]}}
+```
+
+- `docIds`: documents to search, as listed by `GET /doc/documents`. `sourceTypes`: the `sourceType` given at insert (`text` by default).
+- A chunk must match every list given; within a list, any value matches. Lists must not be empty; at most 1000 values each.
+- A `docId` that does not exist is a `404 not_found`; a malformed filter is a `400 invalid_argument`. A `sourceType` nobody uses simply matches nothing.
+- `k`, `maxDistance`, duplicate removal and the word budget apply as usual, within the filtered chunks.
+- Responses include `"filter"` as applied (duplicate ids removed), or `null`.
+
+A filtered search does not use the HNSW index. It compares the question with every chunk that matches the filter (exact search). The index only returns the nearest chunks overall, so filtering its results afterwards would miss a chosen document whose chunks rank below other documents'. An exact scan of the matching chunks is fast at this scale: it is what brute force search does for small collections anyway.
+
+This is what makes "ask about this document" work when documents are alike: two handbooks that both name a "staging server" get mixed in an unfiltered answer, while `{"docIds":[2]}` answers from the second one only.
+
 ### Bulk Operations
 
 Both bulk endpoints are **all or nothing**, in one SQLite transaction:
@@ -1330,6 +1352,7 @@ Every endpoint returns JSON (`Content-Type: application/json`).
 | `k` (documents) | Integer from 1 to 50 (default 3, or `VF_RAG_TOP_K`) |
 | `maxDistance` (documents) | Number greater than 0, at most 2 (default 0.5, or `VF_RAG_MAX_DISTANCE`) |
 | `maxContextWords` (`/doc/ask`) | Integer from 100 to 20000 (default 1500, or `VF_RAG_MAX_CONTEXT_WORDS`) |
+| `filter` (documents) | Object with `docIds` (integers >= 1, existing documents) and/or `sourceTypes` (strings of 1-32 characters); each list non-empty, at most 1000 values |
 | `metric` | `cosine` (default), `euclidean` or `manhattan` |
 | `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
 | `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
@@ -1382,7 +1405,8 @@ Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet 
 .\eval\run_eval.ps1                                   # full run (about 3-4 minutes)
 .\eval\run_eval.ps1 --no-generate                     # retrieval only (about 30 seconds)
 .\eval\run_eval.ps1 --k 5 --out eval/results/k5.json  # try a setting and save the results
-.\eval\run_eval.ps1 --help                            # all options (k, max-dist, max-context-words, chunking, seed, ...)
+.\eval\run_eval.ps1 --scope relevant                  # limit each question to its relevant documents (metadata filter)
+.\eval\run_eval.ps1 --help                            # all options (k, max-dist, max-context-words, scope, chunking, seed, ...)
 
 # retrieval-only grid: one row per (k, max-dist) pair, questions embedded once
 .\eval\run_eval.ps1 --sweep-k 1,2,3,5 --sweep-max-dist 0.45,0.5,0.55,0.7
@@ -1499,6 +1523,25 @@ Same settings (`k=3`, `max-dist=0.5`, `250/30` chunking), dataset v2. Before: th
   - "Who is the operations lead?" is scored as invented, but the answer names nobody: it restates that the operations lead signs off purchases over 150 euros without saying the name is missing. The phrase-based detector cannot tell evasion from invention.
   - "What must happen before a deployment?" cites `[2]` with only one source and still misses the staging-server half of the answer, as before.
 - **Latency:** answers are not longer (median 17 words in both runs), so the slower p50 is from the roughly 100 words of instructions added to every prompt, run-to-run variation, or both; this was not separated.
+
+## Sprint 5 Task 4: Metadata Filters
+
+`--scope relevant` gives each question a `docIds` filter with its relevant documents, as a user choosing "ask about this document" would (unanswerable questions have none and stay unfiltered). Compared with the unfiltered Task 3 run (`eval/results/task3-after.json`), at the same defaults (`eval/results/task4-scoped.json`):
+
+| Metric | Unfiltered | Filtered to the relevant documents |
+|---|---|---|
+| Evidence recall@3 | 97.7% | 97.7% |
+| Context precision | 75.6% | **100%** |
+| Chunks in prompts / words p50 | 94 / 246 | 69 / 161 |
+| Answer accuracy | 41/43 | 41/43 |
+| Answerable, but says the documents lack it | 1 | 0 |
+| Not-in-docs: says the documents lack it | 3/4 | 3/4 |
+| Citing a source / the right source | 93.0% / 92.9% | 93.0% / 92.9% |
+| Generate latency p50 / p95 | 5.4 / 13.0 s | 2.4 / 6.3 s |
+
+- **The filter removes every chunk from other documents** and shortens prompts by about a third. Generation was faster in this run, though latency varies between runs.
+- **Answers did not get more accurate on this dataset.** Its documents are mostly about different topics, so unfiltered retrieval already found the right one; the same three questions fail for the same reasons as in Task 3. The filter matters when documents are alike: the end-to-end check with two near-identical handbooks gets the right staging server from each only when filtered.
+- **The distance cutoff still applies inside a filter.** "What is the rule of 72?" retrieves nothing even when limited to its document, because its answer chunk is at distance 0.533, just past 0.5 (the model then answers from its own knowledge, correctly). With `--max-dist 0.6` scoped recall is 100% (`--no-generate`). The default is unchanged: when you choose a document yourself, passing a higher `maxDistance` (such as `0.6`) is reasonable.
 
 **Reproducibility:** retrieval metrics are identical between runs (embeddings are deterministic). Answers are nearly identical: 43 of 44 matched word for word in a repeat run, because Ollama does not guarantee bit-identical output even at temperature 0. Latency varies with machine load; the first run after Ollama starts can be much slower.
 

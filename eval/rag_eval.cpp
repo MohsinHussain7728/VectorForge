@@ -43,6 +43,7 @@ struct Options {
     std::vector<float> sweepDist;
     ChunkConfig chunk;         // 250 / 30, the server default
     bool generate = true;
+    bool scopeRelevant = false;   // --scope relevant: filter each question to its relevant documents
     std::string host = "127.0.0.1";
     int port = 11434;
     double temperature = 0.0;
@@ -59,6 +60,9 @@ const char* kUsage =
     "  --chunk-words N     chunk size in words (default 250)\n"
     "  --overlap N         chunk overlap in words (default 30)\n"
     "  --no-generate       retrieval metrics only; skip the LLM (much faster)\n"
+    "  --scope none|relevant  relevant: limit each question to its relevant documents\n"
+    "                      with a docIds filter, like a user choosing the document\n"
+    "                      (unanswerable questions stay unfiltered; default none)\n"
     "  --ollama HOST:PORT  Ollama address (default 127.0.0.1:11434)\n"
     "  --seed N            generation seed (default 42; temperature is 0)\n"
     "  --sweep-k LIST      retrieval-only sweep over k values, e.g. 1,2,3,5\n"
@@ -107,6 +111,12 @@ bool parseArgs(int argc, char** argv, Options& o, std::string& err) {
         else if (a == "--overlap") {
             if (!(v = need(i))) return false;
             if (!parseIntStrict(v, o.chunk.overlap)) { err = "--overlap must be an integer"; return false; }
+        }
+        else if (a == "--scope") {
+            if (!(v = need(i))) return false;
+            std::string s = v;
+            if (s != "none" && s != "relevant") { err = "--scope must be none or relevant"; return false; }
+            o.scopeRelevant = s == "relevant";
         }
         else if (a == "--max-context-words") {
             if (!(v = need(i))) return false;
@@ -261,10 +271,19 @@ Scored score(const Question& q, const std::vector<std::pair<float, DocItem>>& hi
     return s;
 }
 
+// The filter a question is searched with: none, or with --scope relevant its
+// relevant documents (unanswerable questions have none and stay unfiltered).
+SearchFilter scopeFor(const Options& opt, const Question& q, const std::map<std::string, int>& docIdByTitle) {
+    SearchFilter f;
+    if (opt.scopeRelevant)
+        for (const auto& t : q.relevant) f.docIds.push_back(docIdByTitle.at(t));
+    return f;
+}
+
 // Retrieval-only grid over k and max distance. Questions are embedded once.
 int runSweep(const Options& opt, OllamaClient& ollama, DocumentDB& db, const std::vector<Question>& qs,
              std::map<std::string, std::set<int>>& evidenceChunks, std::map<int, ChunkInfo>& chunks,
-             const std::string& datasetName, const Json& config) {
+             const std::map<std::string, int>& docIdByTitle, const std::string& datasetName, const Json& config) {
     std::vector<std::vector<float>> embs;
     for (const auto& q : qs) {
         std::string why;
@@ -284,7 +303,7 @@ int runSweep(const Options& opt, OllamaClient& ollama, DocumentDB& db, const std
             for (size_t i = 0; i < qs.size(); i++) {
                 const auto& q = qs[i];
                 RetrievalConfig cfg{k, d, opt.maxContextWords};
-                auto hits = retrieveContext(db, embs[i], cfg, true).hits;
+                auto hits = retrieveContext(db, embs[i], cfg, true, scopeFor(opt, q, docIdByTitle)).hits;
                 totalChunks += (int)hits.size();
                 if (q.unanswerable()) {
                     unans++;
@@ -355,6 +374,7 @@ int main(int argc, char** argv) {
     // ── ingest, exactly as /doc/insert does ─────────────────────────
     DocumentDB db;   // no storage: nothing is written to disk
     std::map<int, ChunkInfo> chunks;
+    std::map<std::string, int> docIdByTitle;
     std::vector<double> ingestEmbedMs;
     for (const auto& d : docs) {
         auto parts = chunkText(d.text, opt.chunk.words, opt.chunk.overlap);
@@ -374,6 +394,7 @@ int main(int argc, char** argv) {
         DocumentDB::DocMeta meta{d.title, d.sourceType, ""};
         if (!db.insertBatch(batch, ids, meta)) { std::cerr << "error: inserting '" << d.title << "' failed\n"; return 3; }
         for (size_t i = 0; i < ids.size(); i++) chunks[ids[i]] = {d.title, parts[i]};
+        docIdByTitle[d.title] = ids[0];
     }
     const auto stored = db.all();
     const std::string index = stored.size() < 10 ? "bruteforce" : "hnsw";
@@ -400,8 +421,9 @@ int main(int argc, char** argv) {
                   << " | " << ollama.embedModel << "\n\n";
         Json config = {{"chunkWords", opt.chunk.words}, {"overlapWords", opt.chunk.overlap},
                        {"embedModel", ollama.embedModel}, {"documents", docs.size()},
-                       {"chunks", stored.size()}, {"index", index}};
-        return runSweep(opt, ollama, db, qs, evidenceChunks, chunks, datasetName, config);
+                       {"chunks", stored.size()}, {"index", index},
+                       {"scope", opt.scopeRelevant ? "relevant" : "none"}};
+        return runSweep(opt, ollama, db, qs, evidenceChunks, chunks, docIdByTitle, datasetName, config);
     }
 
     // Warm up (model load) so it does not count towards the first question.
@@ -411,7 +433,7 @@ int main(int argc, char** argv) {
     std::cout << "VectorForge RAG evaluation: " << datasetName << "\n"
               << docs.size() << " documents, " << stored.size() << " chunks (" << index << "), "
               << qs.size() << " questions | k=" << opt.k << " max-dist=" << opt.maxDist
-              << " max-context-words=" << opt.maxContextWords
+              << " max-context-words=" << opt.maxContextWords << (opt.scopeRelevant ? " scope=relevant" : "")
               << " chunking=" << opt.chunk.words << "/" << opt.chunk.overlap
               << " | " << ollama.embedModel << (opt.generate ? " + " + ollama.genModel : std::string(" (no generation)"))
               << "\n\n";
@@ -430,7 +452,8 @@ int main(int argc, char** argv) {
 
         auto t1 = Clock::now();
         RetrievalConfig cfg{opt.k, opt.maxDist, opt.maxContextWords};
-        ContextSelection sel = retrieveContext(db, qEmb, cfg, true);   // what /doc/ask retrieves
+        const SearchFilter scope = scopeFor(opt, q, docIdByTitle);
+        ContextSelection sel = retrieveContext(db, qEmb, cfg, true, scope);   // what /doc/ask retrieves
         const auto& hits = sel.hits;
         r.searchMs = ms(Clock::now() - t1);
         Scored sc = score(q, hits, evidenceChunks[q.id], chunks);
@@ -444,9 +467,10 @@ int main(int argc, char** argv) {
         if (q.notInDocs)
             r.docHit = sc.docHit;
 
-        // Exact ranking over every chunk, for diagnosis and ANN agreement.
+        // Exact ranking over every chunk in scope, for diagnosis and ANN agreement.
         std::vector<std::pair<float, int>> exact;
-        for (const auto& c : stored) exact.push_back({cosine(qEmb, c.emb), c.id});
+        for (const auto& c : stored)
+            if (scope.matches(c)) exact.push_back({cosine(qEmb, c.emb), c.id});
         std::sort(exact.begin(), exact.end());
         r.top1Dist = exact.empty() ? -1 : exact[0].first;
         std::vector<int> exactTopK;
@@ -454,7 +478,7 @@ int main(int argc, char** argv) {
             if (exact[i].first <= opt.maxDist) exactTopK.push_back(exact[i].second);
         // Raw index results (before duplicate removal), so this measures HNSW only.
         std::vector<int> rawIds;
-        for (const auto& [d, item] : db.search(qEmb, opt.k, opt.maxDist)) rawIds.push_back(item.id);
+        for (const auto& [d, item] : db.search(qEmb, opt.k, opt.maxDist, scope)) rawIds.push_back(item.id);
         r.annAgreement = rageval::overlapRecall(rawIds, exactTopK);
 
         if (q.answerable()) {
@@ -626,7 +650,8 @@ int main(int argc, char** argv) {
                     {"overlapWords", opt.chunk.overlap}, {"embedModel", ollama.embedModel},
                     {"genModel", opt.generate ? Json(ollama.genModel) : Json(nullptr)},
                     {"temperature", opt.temperature}, {"seed", opt.seed},
-                    {"documents", docs.size()}, {"chunks", stored.size()}, {"index", index}}},
+                    {"documents", docs.size()}, {"chunks", stored.size()}, {"index", index},
+                    {"scope", opt.scopeRelevant ? "relevant" : "none"}}},
         {"retrieval", aggJson(all)},
         {"byKind", byKindJson},
         {"unanswerable", {{"questions", unans}, {"noiseRate", r4(frac(unansNoisy, unans))},

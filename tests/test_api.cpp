@@ -970,6 +970,72 @@ TEST(api_doc_search_rejects_bad_retrieval_settings) {
     CHECK(has(app.post("/doc/ask", "{\"question\":\"a\",\"maxContextWords\":5}"), "maxContextWords"));
 }
 
+static std::vector<int> contextDocIds(const httplib::Result& r) {
+    Json parsed = Json::parse(r->body);
+    std::vector<int> ids;
+    for (const auto& c : parsed["contexts"]) ids.push_back(c["docId"].get<int>());
+    return ids;
+}
+
+TEST(api_doc_search_and_ask_metadata_filter) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\",\"sourceType\":\"text\"}");        // docId 1
+    app.post("/doc/insert", "{\"title\":\"AB\",\"text\":\"aaaa bbbb\",\"sourceType\":\"md\"}");   // docId 2
+    app.post("/doc/insert", "{\"title\":\"Z\",\"text\":\"zzzz\",\"sourceType\":\"pdf\"}");         // docId 3
+
+    auto all = app.post("/doc/search", "{\"question\":\"aaaa\"}");
+    CHECK_EQ(dumpJson(Json(contextDocIds(all))), std::string("[1,2]"));
+    CHECK(Json::parse(all->body)["filter"].is_null());
+
+    auto byId = app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[2,2]}}");
+    CHECK_EQ(byId->status, 200);
+    CHECK_EQ(dumpJson(Json(contextDocIds(byId))), std::string("[2]"));
+    CHECK_EQ(dumpJson(Json::parse(byId->body)["filter"]), std::string("{\"docIds\":[2]}"));
+
+    auto byType = app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"sourceTypes\":[\"md\",\"pdf\"]}}");
+    CHECK_EQ(dumpJson(Json(contextDocIds(byType))), std::string("[2]"));   // Z is too far
+    CHECK_EQ(dumpJson(Json(contextDocIds(app.post("/doc/search",
+                 "{\"question\":\"aaaa\",\"maxDistance\":1,\"filter\":{\"sourceTypes\":[\"md\",\"pdf\"]}}")))),
+             std::string("[2,3]"));
+    CHECK(contextDocIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[3]}}")).empty());
+    CHECK(contextDocIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"sourceTypes\":[\"docx\"]}}")).empty());
+    CHECK(contextDocIds(app.post("/doc/search",
+              "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[1],\"sourceTypes\":[\"md\"]}}")).empty());
+    CHECK_EQ(app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":null}")->status, 200);
+
+    auto ask = app.post("/doc/ask", "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[2]}}");
+    CHECK_EQ(ask->status, 200);
+    Json a = Json::parse(ask->body);
+    CHECK_EQ(dumpJson(Json(contextDocIds(ask))), std::string("[2]"));
+    CHECK_EQ(dumpJson(a["filter"]), std::string("{\"docIds\":[2]}"));
+    std::string prompt;
+    { std::lock_guard<std::mutex> lk(app.mock.mu); prompt = Json::parse(app.mock.lastGenerateBody)["prompt"]; }
+    CHECK(prompt.find("[1] AB") != std::string::npos);
+    CHECK(prompt.find("\n[2] ") == std::string::npos);   // no second source
+}
+
+TEST(api_doc_filter_rejects_bad_input) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    for (const char* filter : {"\"md\"", "[1]", "{\"docId\":[1]}", "{\"docIds\":[]}", "{\"docIds\":1}",
+                               "{\"docIds\":[\"1\"]}", "{\"docIds\":[0]}", "{\"docIds\":[-2]}", "{\"docIds\":[1.5]}",
+                               "{\"sourceTypes\":[]}", "{\"sourceTypes\":\"md\"}", "{\"sourceTypes\":[\"\"]}",
+                               "{\"sourceTypes\":[1]}", "{\"sourceTypes\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}"}) {
+        std::string body = std::string("{\"question\":\"aaaa\",\"filter\":") + filter + "}";
+        checkError(app.post("/doc/search", body), 400, "invalid_argument", body);
+        checkError(app.post("/doc/ask", body), 400, "invalid_argument", body);
+    }
+    CHECK(has(app.post("/doc/search", "{\"question\":\"a\",\"filter\":{\"docId\":[1]}}"), "unknown filter field"));
+    for (const char* path : {"/doc/search", "/doc/ask"}) {
+        auto r = app.post(path, "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[1,99]}}");
+        checkError(r, 404, "not_found", path);
+        CHECK(has(r, "docId 99"));
+    }
+    std::string many = "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[";
+    for (int i = 0; i < 1001; i++) many += (i ? ",1" : "1");
+    checkError(app.post("/doc/search", many + "]}}"), 400, "invalid_argument", "1001 docIds");
+}
+
 TEST(api_doc_ask_sources_citations_and_duplicates) {
     App app;
     app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa bbbb cccc dddd\"}");

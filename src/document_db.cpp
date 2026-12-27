@@ -135,15 +135,46 @@ bool DocumentDB::insertBatch(const std::vector<NewChunk> &chunks, std::vector<in
     return true;
 }
 
+bool SearchFilter::matches(const DocItem &d) const
+{
+    if (!docIds.empty() && std::find(docIds.begin(), docIds.end(), d.docId) == docIds.end())
+        return false;
+    if (!sourceTypes.empty() && std::find(sourceTypes.begin(), sourceTypes.end(), d.sourceType) == sourceTypes.end())
+        return false;
+    return true;
+}
+
 std::vector<std::pair<float, DocItem>> DocumentDB::search(
     const std::vector<float> &q,
     int k,
-    float max_dist)
+    float max_dist,
+    const SearchFilter &filter)
 {
     std::lock_guard<std::mutex> lk(mu);
 
-    if (store.empty() || static_cast<int>(q.size()) != dims)
+    if (store.empty() || static_cast<int>(q.size()) != dims || k <= 0)
         return {};
+
+    if (!filter.empty())
+    {
+        // Exact scan of the matching chunks: post-filtering the index's top k
+        // would miss a document whose chunks rank below other documents'.
+        std::vector<std::pair<float, int>> scored;
+        for (const auto &[id, item] : store)
+        {
+            if (!filter.matches(item))
+                continue;
+            float d = cosine(q, item.emb);
+            if (d <= max_dist)
+                scored.push_back({d, id});
+        }
+        size_t n = std::min(scored.size(), static_cast<size_t>(k));
+        std::partial_sort(scored.begin(), scored.begin() + n, scored.end());   // ties: lower id first
+        std::vector<std::pair<float, DocItem>> out;
+        for (size_t i = 0; i < n; i++)
+            out.push_back({scored[i].first, store[scored[i].second]});
+        return out;
+    }
 
     auto raw = (store.size() < 10)
                    ? bf.knn(q, k, cosine)
@@ -158,6 +189,15 @@ std::vector<std::pair<float, DocItem>> DocumentDB::search(
     }
 
     return out;
+}
+
+bool DocumentDB::hasDocument(int docId)
+{
+    std::lock_guard<std::mutex> lk(mu);
+    for (const auto &[id, item] : store)
+        if (item.docId == docId)
+            return true;
+    return false;
 }
 
 bool DocumentDB::remove(int id)

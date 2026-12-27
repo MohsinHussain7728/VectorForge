@@ -168,6 +168,12 @@ TEST(rag_retrieve_context_from_db) {
     CHECK_EQ(retrieveContext(db, {1.0f, 0.0f}, cfg, true).hits.size(), size_t(2));   // "far" is filtered by distance
     ContextSelection noBudget = retrieveContext(db, {1.0f, 0.0f}, {3, 2.0f, kMinContextWords}, false);
     CHECK_EQ(noBudget.hits.size(), size_t(3));                // /doc/search: no word budget
+
+    SearchFilter onlyFar;                                     // insert() gives each chunk its own docId
+    onlyFar.docIds = {4};
+    ContextSelection scoped = retrieveContext(db, {1.0f, 0.0f}, {3, 2.0f, 1500}, true, onlyFar);
+    CHECK_EQ(scoped.hits.size(), size_t(1));
+    CHECK_EQ(scoped.hits[0].second.title, std::string("far"));
 }
 
 TEST(rag_parse_citations) {

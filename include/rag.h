@@ -61,9 +61,11 @@ ContextSelection selectContext(const std::vector<std::pair<float, DocItem>>& can
 
 // What /doc/search and /doc/ask retrieve: up to 2k candidates within
 // cfg.maxDistance, then selectContext(). `applyBudget` is false for
-// /doc/search, which returns no chunk text.
+// /doc/search, which returns no chunk text. `filter` limits the search to
+// some documents (see SearchFilter).
 ContextSelection retrieveContext(DocumentDB& db, const std::vector<float>& question,
-                                 const RetrievalConfig& cfg, bool applyBudget);
+                                 const RetrievalConfig& cfg, bool applyBudget,
+                                 const SearchFilter& filter = SearchFilter());
 
 // Source numbers cited in an answer as [1], [2, 3] or [1][2], in order of
 // first appearance, without repeats. Callers check them against the number
