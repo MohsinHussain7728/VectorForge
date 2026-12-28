@@ -41,7 +41,7 @@ struct Options {
     int maxContextWords = RetrievalConfig().maxContextWords;
     std::vector<int> sweepK;                      // sweep mode when either is set
     std::vector<float> sweepDist;
-    ChunkConfig chunk;         // 250 / 30, the server default
+    ChunkConfig chunk;         // the server default (100 / 15, sentences)
     bool generate = true;
     bool scopeRelevant = false;   // --scope relevant: filter each question to its relevant documents
     std::string host = "127.0.0.1";
@@ -57,8 +57,9 @@ const char* kUsage =
     "  --k N               chunks retrieved per question, 1-50 (default: server default)\n"
     "  --max-dist D        cosine distance cutoff, 0-2 (default: server default)\n"
     "  --max-context-words N  prompt context budget (default: server default)\n"
-    "  --chunk-words N     chunk size in words (default 250)\n"
-    "  --overlap N         chunk overlap in words (default 30)\n"
+    "  --chunk-words N     chunk size in words (default: server default)\n"
+    "  --overlap N         chunk overlap in words (default: server default)\n"
+    "  --chunk-strategy S  words, sentences or paragraphs (default: server default)\n"
     "  --no-generate       retrieval metrics only; skip the LLM (much faster)\n"
     "  --scope none|relevant  relevant: limit each question to its relevant documents\n"
     "                      with a docIds filter, like a user choosing the document\n"
@@ -107,6 +108,10 @@ bool parseArgs(int argc, char** argv, Options& o, std::string& err) {
         else if (a == "--chunk-words") {
             if (!(v = need(i))) return false;
             if (!parseIntStrict(v, o.chunk.words)) { err = "--chunk-words must be an integer"; return false; }
+        }
+        else if (a == "--chunk-strategy") {
+            if (!(v = need(i))) return false;
+            if (!parseChunkStrategy(v, o.chunk.strategy)) { err = "--chunk-strategy must be words, sentences or paragraphs"; return false; }
         }
         else if (a == "--overlap") {
             if (!(v = need(i))) return false;
@@ -234,6 +239,7 @@ struct Result {
     bool docHit = false, evidenceHit = false;
     double rr = 0, precision = 0, fullRr = 0, annAgreement = 1;
     int fullRank = 0;                 // rank of the first evidence chunk in the exact ranking
+    bool evidenceSplit = false;       // no single chunk holds the evidence
     double evidenceDist = -1, bestNonRelevantDist = -1, top1Dist = -1;
     std::string answer, error;
     bool answerOk = false;
@@ -377,7 +383,7 @@ int main(int argc, char** argv) {
     std::map<std::string, int> docIdByTitle;
     std::vector<double> ingestEmbedMs;
     for (const auto& d : docs) {
-        auto parts = chunkText(d.text, opt.chunk.words, opt.chunk.overlap);
+        auto parts = chunkText(d.text, opt.chunk);
         std::vector<DocumentDB::NewChunk> batch;
         for (size_t i = 0; i < parts.size(); i++) {
             auto t0 = Clock::now();
@@ -400,29 +406,42 @@ int main(int argc, char** argv) {
     const std::string index = stored.size() < 10 ? "bruteforce" : "hnsw";
 
     // Which chunks hold each question's evidence (the chunking decides this).
+    // Evidence that no single chunk contains (split across a chunk boundary)
+    // cannot be retrieved whole: it counts as a retrieval miss.
     std::map<std::string, std::set<int>> evidenceChunks;
+    std::set<std::string> splitEvidence;
     for (const auto& q : qs) {
         if (!q.answerable()) continue;
-        for (const auto& [id, c] : chunks)
-            if (std::find(q.relevant.begin(), q.relevant.end(), c.docTitle) != q.relevant.end() &&
-                c.text.find(q.evidence) != std::string::npos)
-                evidenceChunks[q.id].insert(id);
-        if (evidenceChunks[q.id].empty()) {
-            std::cerr << "error: " << q.id << ": evidence \"" << q.evidence << "\" is not inside any one chunk with "
-                      << opt.chunk.words << "/" << opt.chunk.overlap << " chunking (it may straddle a boundary)\n";
+        const std::string ev = rageval::collapseSpace(q.evidence);
+        bool inDoc = false;
+        for (const auto& d : docs)
+            if (std::find(q.relevant.begin(), q.relevant.end(), d.title) != q.relevant.end() &&
+                rageval::collapseSpace(d.text).find(ev) != std::string::npos)
+                inDoc = true;
+        if (!inDoc) {
+            std::cerr << "error: " << q.id << ": evidence \"" << q.evidence << "\" is not in its relevant document\n";
             return 2;
         }
+        for (const auto& [id, c] : chunks)
+            if (std::find(q.relevant.begin(), q.relevant.end(), c.docTitle) != q.relevant.end() &&
+                rageval::collapseSpace(c.text).find(ev) != std::string::npos)
+                evidenceChunks[q.id].insert(id);
+        if (evidenceChunks[q.id].empty())
+            splitEvidence.insert(q.id);
     }
 
     if (!opt.sweepK.empty() || !opt.sweepDist.empty()) {
         std::cout << "VectorForge retrieval sweep: " << datasetName << "\n"
                   << docs.size() << " documents, " << stored.size() << " chunks (" << index << "), "
-                  << qs.size() << " questions | chunking=" << opt.chunk.words << "/" << opt.chunk.overlap
+                  << qs.size() << " questions | chunking=" << opt.chunk.words << "/" << opt.chunk.overlap << " " << chunkStrategyName(opt.chunk.strategy)
                   << " | " << ollama.embedModel << "\n\n";
         Json config = {{"chunkWords", opt.chunk.words}, {"overlapWords", opt.chunk.overlap},
+                       {"chunkStrategy", chunkStrategyName(opt.chunk.strategy)},
                        {"embedModel", ollama.embedModel}, {"documents", docs.size()},
                        {"chunks", stored.size()}, {"index", index},
-                       {"scope", opt.scopeRelevant ? "relevant" : "none"}};
+                       {"scope", opt.scopeRelevant ? "relevant" : "none"},
+                       {"evidenceSplit", splitEvidence.size()}};
+        std::cout << "evidence split across chunks: " << splitEvidence.size() << " questions\n\n";
         return runSweep(opt, ollama, db, qs, evidenceChunks, chunks, docIdByTitle, datasetName, config);
     }
 
@@ -434,7 +453,7 @@ int main(int argc, char** argv) {
               << docs.size() << " documents, " << stored.size() << " chunks (" << index << "), "
               << qs.size() << " questions | k=" << opt.k << " max-dist=" << opt.maxDist
               << " max-context-words=" << opt.maxContextWords << (opt.scopeRelevant ? " scope=relevant" : "")
-              << " chunking=" << opt.chunk.words << "/" << opt.chunk.overlap
+              << " chunking=" << opt.chunk.words << "/" << opt.chunk.overlap << " " << chunkStrategyName(opt.chunk.strategy)
               << " | " << ollama.embedModel << (opt.generate ? " + " + ollama.genModel : std::string(" (no generation)"))
               << "\n\n";
     std::printf("%-4s %-12s %-5s %-6s %-8s %-8s %s\n", "id", "kind", "hit", "rank", "ev.dist", "answer", "question");
@@ -444,6 +463,7 @@ int main(int argc, char** argv) {
     for (const auto& q : qs) {
         Result r;
         r.q = &q;
+        r.evidenceSplit = splitEvidence.count(q.id) > 0;
         auto t0 = Clock::now();
         std::string why;
         auto qEmb = ollama.embed(q.text, &why);
@@ -537,6 +557,7 @@ int main(int argc, char** argv) {
         double rr = 0, fullRr = 0, precisionSum = 0;
         int precisionN = 0;
         int wrongAbstentions = 0, citedAny = 0, citeCorrect = 0, citeEligible = 0, invalidCites = 0;
+        int split = 0;   // evidence in no single chunk
     };
     std::map<std::string, Agg> byKind;
     Agg all;
@@ -574,6 +595,7 @@ int main(int argc, char** argv) {
             a->evHits += r.evidenceHit;
             a->rr += r.rr;
             a->fullRr += r.fullRr;
+            a->split += r.evidenceSplit;
             if (r.ids.empty()) a->empty++;
             else { a->precisionSum += r.precision; a->precisionN++; }
             if (opt.generate && r.error.empty()) {
@@ -585,7 +607,7 @@ int main(int argc, char** argv) {
                 if (r.evidenceHit) { a->citeEligible++; a->citeCorrect += r.citationCorrect; }
             }
         }
-        evDist.push_back(r.evidenceDist);
+        if (r.evidenceDist >= 0) evDist.push_back(r.evidenceDist);
         if (r.bestNonRelevantDist >= 0) nonRelDist.push_back(r.bestNonRelevantDist);
     }
     auto frac = [](double a, double b) { return b > 0 ? a / b : 0.0; };
@@ -596,7 +618,8 @@ int main(int argc, char** argv) {
                   {"mrrAtK", r4(frac(a.rr, a.n))},
                   {"mrrFullRanking", r4(frac(a.fullRr, a.n))},
                   {"contextPrecision", r4(frac(a.precisionSum, a.precisionN))},
-                  {"nothingRetrieved", a.empty}};
+                  {"nothingRetrieved", a.empty},
+                  {"evidenceSplit", a.split}};
         if (opt.generate) {
             j["answerAccuracy"] = r4(frac(a.answerOk, a.answered));
             j["wrongAbstentions"] = a.wrongAbstentions;
@@ -625,6 +648,7 @@ int main(int argc, char** argv) {
             e["docHit"] = r.docHit;
             e["reciprocalRank"] = r4(r.rr);
             e["evidenceRankFull"] = r.fullRank;
+            e["evidenceSplit"] = r.evidenceSplit;
             e["evidenceDistance"] = r4(r.evidenceDist);
             e["bestNonRelevantDistance"] = r4(r.bestNonRelevantDist);
         }
@@ -647,7 +671,8 @@ int main(int argc, char** argv) {
         {"timestamp", logger::utcNow()},
         {"config", {{"k", opt.k}, {"maxDist", r4(opt.maxDist)}, {"maxContextWords", opt.maxContextWords},
                     {"chunkWords", opt.chunk.words},
-                    {"overlapWords", opt.chunk.overlap}, {"embedModel", ollama.embedModel},
+                    {"overlapWords", opt.chunk.overlap}, {"chunkStrategy", chunkStrategyName(opt.chunk.strategy)},
+                    {"embedModel", ollama.embedModel},
                     {"genModel", opt.generate ? Json(ollama.genModel) : Json(nullptr)},
                     {"temperature", opt.temperature}, {"seed", opt.seed},
                     {"documents", docs.size()}, {"chunks", stored.size()}, {"index", index},
@@ -685,6 +710,7 @@ int main(int argc, char** argv) {
               << "  MRR (full ranking)        " << r4(R["mrrFullRanking"].get<double>()) << "\n"
               << "  context precision         " << pct(R["contextPrecision"].get<double>()) << "   (retrieved chunks from the right document)\n"
               << "  nothing retrieved         " << all.empty << "\n"
+              << "  evidence split by chunking " << all.split << "   (answer phrase in no single chunk: a miss)\n"
               << "  HNSW agreement with exact " << pct(report["annAgreement"].get<double>()) << "\n";
     for (const auto& [kind, a] : byKind)
         std::cout << "  [" << kind << "] recall@k " << pct(frac(a.evHits, a.n)) << ", MRR " << r4(frac(a.rr, a.n)) << " (" << a.n << ")\n";

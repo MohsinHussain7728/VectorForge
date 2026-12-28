@@ -160,7 +160,8 @@ void registerDocumentRoutes(
     const RetrievalConfig retrieval = retrievalDefaults;
 
     // POST /doc/insert  {"title":"...","text":"...",
-    //                    optional: "sourceType","originalFile","chunkWords","overlapWords"}
+    //                    optional: "sourceType","originalFile","chunkWords","overlapWords",
+    //                              "chunkStrategy" ("words", "sentences" or "paragraphs")}
     // Chunks the text, embeds each chunk via Ollama, stores in DocumentDB
     svr.Post("/doc/insert", [&, defaults](const httplib::Request &req, httplib::Response &res)
              {
@@ -200,12 +201,19 @@ void registerDocumentRoutes(
             sendError(res, 400, err::InvalidArgument, "\"chunkWords\" and \"overlapWords\" must be integers");
             return;
         }
+        std::string strategy;
+        auto ss = getString(body, "chunkStrategy", strategy);
+        if (ss == FieldStatus::Invalid || (ss == FieldStatus::Ok && !parseChunkStrategy(strategy, cfg.strategy))) {
+            sendError(res, 400, err::InvalidArgument,
+                      "\"chunkStrategy\" must be \"words\", \"sentences\" or \"paragraphs\"");
+            return;
+        }
         if (!validateChunkConfig(cfg, &why)) {
             sendError(res, 400, err::InvalidArgument, why);
             return;
         }
 
-        auto chunks = chunkText(text, cfg.words, cfg.overlap);
+        auto chunks = chunkText(text, cfg);
         if (chunks.empty()) {   // whitespace-only text: nothing to embed
             sendError(res, 400, err::InvalidArgument, "\"text\" contains no words");
             return;
@@ -253,7 +261,8 @@ void registerDocumentRoutes(
                        {"chunks", chunks.size()},
                        {"dims", docDB.getDims()},
                        {"chunkWords", cfg.words},
-                       {"overlapWords", cfg.overlap}}); });
+                       {"overlapWords", cfg.overlap},
+                       {"chunkStrategy", chunkStrategyName(cfg.strategy)}}); });
 
     // POST /doc/bulk-delete {"ids":[chunk ids], "docIds":[document ids]}
     // Removes the chunks plus every chunk of the documents, all or nothing:

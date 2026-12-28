@@ -328,8 +328,9 @@ TEST(api_doc_long_text_is_chunked) {
     std::string text;
     for (int i = 0; i < 600; i++) text += "word ";
     auto r = app.post("/doc/insert", "{\"title\":\"Long\",\"text\":\"" + text + "\"}");
-    CHECK(has(r, "\"chunks\":3"));
-    CHECK(has(app.get("/doc/list"), "Long [3/3]"));
+    // Default 100/15 sentences; one 600-word "sentence" is cut into windows starting 0, 85, ... 510.
+    CHECK(has(r, "\"chunks\":7"));
+    CHECK(has(app.get("/doc/list"), "Long [7/7]"));
 }
 
 TEST(api_doc_invalid_input_returns_400_without_calling_ollama) {
@@ -391,7 +392,8 @@ TEST(api_doc_ollama_failure_mid_document_stores_nothing) {
     app.mock.mode = MockOllama::FailFromSecondCall;
     std::string text;
     for (int i = 0; i < 600; i++) text += "word ";
-    auto r = app.post("/doc/insert", "{\"title\":\"Long\",\"text\":\"" + text + "\"}");
+    auto r = app.post("/doc/insert", "{\"title\":\"Long\",\"text\":\"" + text +
+                                     "\",\"chunkWords\":250,\"overlapWords\":30}");   // 3 chunks
     CHECK(r && r->status == 503);
     CHECK(has(r, "chunk 2/3"));
     CHECK_EQ(app.docDB->size(), 0u);
@@ -615,7 +617,7 @@ TEST(api_doc_insert_storage_failure_stores_no_chunks) {
 
     std::string text;
     for (int i = 0; i < 600; i++) text += "word ";   // 3 chunks
-    std::string body = "{\"title\":\"Long\",\"text\":\"" + text + "\"}";
+    std::string body = "{\"title\":\"Long\",\"text\":\"" + text + "\",\"chunkWords\":250,\"overlapWords\":30}";
 
     auto r = app.post("/doc/insert", body);
     checkError(r, 500, "storage_error", "doc insert with failing chunk");
@@ -651,6 +653,35 @@ static void rawSql(const std::string& path, const char* sql) {
     if (rc != SQLITE_OK) throw vt::Failure{std::string("rawSql failed: ") + sql};
 }
 
+TEST(api_doc_insert_chunk_strategy) {
+    App app;
+    std::string text;   // 6 sentences of 5 words
+    for (int i = 0; i < 6; i++) text += (i ? " Item " : "Item ") + std::to_string(i) + " has five words.";
+    auto r = app.post("/doc/insert", dumpJson(Json{{"title", "S"}, {"text", text}, {"chunkWords", 12},
+                                                   {"overlapWords", 0}, {"chunkStrategy", "sentences"}}));
+    CHECK_EQ(r->status, 200);
+    Json j = body(r);
+    CHECK_EQ(j["chunks"].get<int>(), 3);          // two whole sentences per chunk
+    CHECK_EQ(j["chunkStrategy"].get<std::string>(), std::string("sentences"));
+    Json list = body(app.get("/doc/list"));
+    for (int i = 0; i < 3; i++) {
+        CHECK_EQ(list[i]["words"].get<int>(), 10);   // two whole sentences each
+        CHECK(list[i]["preview"].get<std::string>().rfind("Item " + std::to_string(2 * i) + " ", 0) == 0);
+    }
+
+    auto w = body(app.post("/doc/insert", dumpJson(Json{{"title", "W"}, {"text", text}, {"chunkWords", 12},
+                                                        {"overlapWords", 0}, {"chunkStrategy", "words"}})));
+    CHECK_EQ(w["chunks"].get<int>(), 3);          // 12-word windows cut sentences
+    CHECK_EQ(w["chunkStrategy"].get<std::string>(), std::string("words"));
+
+    CHECK_EQ(body(app.post("/doc/insert", "{\"title\":\"D\",\"text\":\"short\"}"))["chunkStrategy"].get<std::string>(),
+             std::string(chunkStrategyName(ChunkConfig().strategy)));   // server default
+    for (const char* bad : {"\"chapters\"", "\"Sentences\"", "\"\"", "3", "[\"words\"]"}) {
+        std::string b = std::string("{\"title\":\"T\",\"text\":\"x y\",\"chunkStrategy\":") + bad + "}";
+        checkError(app.post("/doc/insert", b), 400, "invalid_argument", b);
+    }
+}
+
 TEST(api_doc_insert_custom_chunking) {
     App app;
     auto r = app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"" + repeatWords(60) +
@@ -664,8 +695,10 @@ TEST(api_doc_insert_custom_chunking) {
     CHECK_EQ(dumpJson(j["ids"]), std::string("[1,2,3,4]"));
 
     auto d = body(app.post("/doc/insert", "{\"title\":\"U\",\"text\":\"" + repeatWords(600) + "\"}"));
-    CHECK_EQ(d["chunks"].get<int>(), 3);           // server defaults 250/30
-    CHECK_EQ(d["chunkWords"].get<int>(), 250);
+    CHECK_EQ(d["chunks"].get<int>(), 7);           // server defaults 100/15
+    CHECK_EQ(d["chunkWords"].get<int>(), 100);
+    CHECK_EQ(d["overlapWords"].get<int>(), 15);
+    CHECK_EQ(d["chunkStrategy"].get<std::string>(), std::string("sentences"));
 
     const std::string base = "{\"title\":\"T\",\"text\":\"some words here\"";
     checkError(app.post("/doc/insert", base + ",\"chunkWords\":5}"), 400, "invalid_argument", "chunk too small");
@@ -677,7 +710,7 @@ TEST(api_doc_insert_custom_chunking) {
     checkError(app.post("/doc/insert", base + ",\"sourceType\":7}"), 400, "invalid_argument", "numeric sourceType");
     checkError(app.post("/doc/insert", base + ",\"originalFile\":\"" + std::string(256, 'f') + "\"}"),
                400, "invalid_argument", "long originalFile");
-    CHECK_EQ(app.docDB->size(), 7u);   // the rejected requests stored nothing
+    CHECK_EQ(app.docDB->size(), 11u);   // 4 + 7 chunks: the rejected requests stored nothing
 }
 
 TEST(api_doc_metadata_in_list_documents_and_search) {
@@ -1083,7 +1116,7 @@ TEST(api_doc_ask_context_word_budget) {
     App app;
     std::string longText;
     for (int i = 0; i < 150; i++) longText += (i ? " " : "") + std::string("aaaa");
-    app.post("/doc/insert", dumpJson(Json{{"title", "Long"}, {"text", longText}}));
+    app.post("/doc/insert", dumpJson(Json{{"title", "Long"}, {"text", longText}, {"chunkWords", 250}}));   // one 150-word chunk
     app.post("/doc/insert", "{\"title\":\"Short\",\"text\":\"aaaa bbbb\"}");   // distance 0.28: ranked second
 
     auto r = app.post("/doc/ask", "{\"question\":\"aaaa\",\"maxContextWords\":100}");

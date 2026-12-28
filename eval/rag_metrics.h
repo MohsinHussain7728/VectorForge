@@ -80,19 +80,22 @@ inline int wordCount(const std::string& s) {
     return n;
 }
 
+// `s` with each run of whitespace turned into one space, trimmed (chunkers
+// may change line breaks and spacing).
+inline std::string collapseSpace(const std::string& s) {
+    std::string out;
+    bool space = false;
+    for (unsigned char c : s) {
+        if (std::isspace(c)) { space = !out.empty(); continue; }
+        if (space) { out += ' '; space = false; }
+        out += static_cast<char>(c);
+    }
+    return out;
+}
+
 // Same text ignoring case and whitespace differences.
 inline bool sameText(const std::string& a, const std::string& b) {
-    auto norm = [](const std::string& s) {
-        std::string out;
-        bool space = false;
-        for (unsigned char c : s) {
-            if (std::isspace(c)) { space = !out.empty(); continue; }
-            if (space) { out += ' '; space = false; }
-            out += static_cast<char>(std::tolower(c));
-        }
-        return out;
-    };
-    return norm(a) == norm(b);
+    return lower(collapseSpace(a)) == lower(collapseSpace(b));
 }
 
 // 1/rank of the first relevant result (ranks start at 1), or 0 if none.

@@ -126,7 +126,8 @@ int main() {
                      << docDB.documentCount() << " documents (" << docDB.size()
                      << " chunks) | HNSW + KD-Tree + BruteForce");
     ChunkConfig chunking = chunkConfigFromEnv();
-    LOG_INFO("Main", "chunking: " << chunking.words << " words, " << chunking.overlap << " overlap");
+    LOG_INFO("Main", "chunking: " << chunking.words << " words, " << chunking.overlap << " overlap, "
+                     << chunkStrategyName(chunking.strategy) << " strategy");
     RetrievalConfig retrieval = retrievalConfigFromEnv();
     LOG_INFO("Main", "retrieval: top " << retrieval.k << " chunks, max cosine distance " << retrieval.maxDistance
                      << ", max " << retrieval.maxContextWords << " context words");

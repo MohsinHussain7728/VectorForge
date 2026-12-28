@@ -203,6 +203,8 @@ TEST(eval_same_text_and_word_count) {
     CHECK(sameText("Hello  World\n", " hello world"));
     CHECK(!sameText("hello world", "hello world!"));
     CHECK(sameText("", "   "));
+    CHECK_EQ(collapseSpace("  a\n\n b\tc  "), std::string("a b c"));
+    CHECK_EQ(collapseSpace(""), std::string(""));
     CHECK_EQ(wordCount(""), 0);
     CHECK_EQ(wordCount("  one two\n three "), 3);
 }

@@ -782,7 +782,7 @@ You should see something similar to:
 2026-12-17T10:15:03.101Z INFO  [Storage] database opened: data/vectorforge.db (journal: wal)
 2026-12-17T10:15:03.164Z INFO  [Main] === VectorForge === http://localhost:8080
 2026-12-17T10:15:03.164Z INFO  [Main] restored 21 vectors (16 dims) and 9 documents (11 chunks) | HNSW + KD-Tree + BruteForce
-2026-12-17T10:15:03.164Z INFO  [Main] chunking: 250 words, 30 overlap
+2026-12-17T10:15:03.164Z INFO  [Main] chunking: 100 words, 15 overlap, sentences strategy
 2026-12-17T10:15:03.164Z INFO  [Main] retrieval: top 3 chunks, max cosine distance 0.5, max 1500 context words
 2026-12-17T10:15:03.170Z INFO  [Main] Ollama ONLINE | embed model: nomic-embed-text | gen model: llama3.2
 ```
@@ -918,11 +918,12 @@ Operating Systems Notes
 
 6. The chunks are inserted into DocumentDB.
 
-Default chunking configuration (configurable, see [Chunk Size and Overlap](#chunk-size-and-overlap)):
+Default chunking configuration (configurable, see [Chunking Strategies, Size and Overlap](#chunking-strategies-size-and-overlap)):
 
 ```text
-Chunk size  = 250 words
-Overlap     = 30 words
+Strategy    = sentences (chunks start and end at sentence boundaries)
+Chunk size  = up to 100 words
+Overlap     = up to 15 words (whole sentences)
 ```
 
 ---
@@ -1191,25 +1192,39 @@ Optional `/doc/insert` fields:
 
 ```json
 {"title": "Cells", "text": "...", "sourceType": "md", "originalFile": "cells.md",
- "chunkWords": 120, "overlapWords": 20}
+ "chunkWords": 120, "overlapWords": 20, "chunkStrategy": "paragraphs"}
 ```
 
-The response adds `docId`, `chunkWords` and `overlapWords` to `ids`, `chunks` and `dims`. `/doc/list`, `/doc/search` and `/doc/ask` include the metadata (`docId`, `docTitle`, ...) with each chunk.
+The response adds `docId`, `chunkWords`, `overlapWords` and `chunkStrategy` to `ids`, `chunks` and `dims`. `/doc/list`, `/doc/search` and `/doc/ask` include the metadata (`docId`, `docTitle`, ...) with each chunk.
 
 Databases created before these fields existed are migrated automatically on startup. Old chunks get their document worked out from their `"Title [i/n]"` names.
 
-### Chunk Size and Overlap
+### Chunking Strategies, Size and Overlap
 
-Text is split into windows of `chunkWords` words, each starting `chunkWords - overlapWords` words after the previous one.
+`chunkStrategy` decides where chunks start and end; `chunkWords` is the most words in a chunk:
 
-- Server defaults: `250` / `30`, or the `VF_CHUNK_WORDS` / `VF_CHUNK_OVERLAP` environment variables (invalid values are logged and ignored).
-- Per request: `chunkWords` and `overlapWords` in the `/doc/insert` body.
+| Strategy | Chunks | Overlap |
+|---|---|---|
+| `sentences` (default) | Whole sentences, as many as fit in `chunkWords` | The trailing whole sentences that fit in `overlapWords` are repeated at the start of the next chunk |
+| `paragraphs` | Like `sentences`, but a paragraph break (blank line) also ends a chunk that is at least half full | As `sentences` |
+| `words` | Windows of exactly `chunkWords` words, which can cut sentences in half (the only strategy before Sprint 5) | Exactly `overlapWords` words |
+
+- Server defaults: `sentences`, `100` / `15`, or the `VF_CHUNK_STRATEGY` / `VF_CHUNK_WORDS` / `VF_CHUNK_OVERLAP` environment variables (invalid values are logged and ignored).
+- Per request: `chunkStrategy`, `chunkWords` and `overlapWords` in the `/doc/insert` body.
 - Limits: `chunkWords` 10–1000; `overlapWords` 0 to half of `chunkWords`.
+- A text of at most `chunkWords` words is stored unchanged as one chunk. A single sentence longer than `chunkWords` is cut into word windows.
+- A sentence ends at `.`, `!` or `?` followed by a space and an upper-case letter, digit or quote, or at a paragraph break. Decimals (`0.5`) and abbreviations followed by lower case (`E. coli`) do not end sentences; an abbreviation followed by a capital (`Dr. Smith`) does, which only moves a chunk boundary.
+- Chunking applies when a document is inserted. Documents stored earlier keep their chunks; insert them again to re-chunk them.
 
 ```powershell
 $env:VF_CHUNK_WORDS = "120"; $env:VF_CHUNK_OVERLAP = "20"
 .\db.exe
+
+# the behaviour before Sprint 5 Task 5:
+$env:VF_CHUNK_STRATEGY = "words"; $env:VF_CHUNK_WORDS = "250"; $env:VF_CHUNK_OVERLAP = "30"
 ```
+
+The defaults were chosen with the evaluation harness (see [Chunking Results](#sprint-5-task-5-chunking-strategies)). Smaller chunks mean more embedding calls when inserting: a 1,000-word document becomes about 13 chunks instead of 5.
 
 ### Retrieval Settings (top-K and similarity threshold)
 
@@ -1233,7 +1248,7 @@ Before the chunks go into the prompt, `/doc/ask` (and `/doc/search`, without the
 - **Near duplicates are dropped.** A chunk is skipped when at least 90% of the 3-word sequences of the shorter text also appear in a chunk already chosen (case and punctuation ignored), for example the same document uploaded twice. Twice `k` candidates are searched so the next-best chunk can take its place. Chunks that only share their 30-word overlap are not duplicates.
 - **A word budget caps the context:** `maxContextWords`, default 1500. Chunks are added in rank order until the next one would exceed it; a smaller chunk further down is not pulled ahead. The best chunk is always kept: if it alone is longer than the budget, it is cut and ends with `[...]`.
 
-Why a budget: Ollama runs `llama3.2` with a **4096-token context window** by default (see `ollama ps`), much less than the model supports. A longer prompt is not rejected; its **beginning is silently cut**. In a test, a 6,000-word prompt was cut to about 2,050 tokens, which removed the instructions and the fact the question asked about. 1500 words of sources plus instructions and question stays under that limit, while the default `k = 3` with 250-word chunks uses at most about 750. Raise it only if you also raise Ollama's context length (for example `OLLAMA_CONTEXT_LENGTH`).
+Why a budget: Ollama runs `llama3.2` with a **4096-token context window** by default (see `ollama ps`), much less than the model supports. A longer prompt is not rejected; its **beginning is silently cut**. In a test, a 6,000-word prompt was cut to about 2,050 tokens, which removed the instructions and the fact the question asked about. 1500 words of sources plus instructions and question stays under that limit, while the default `k = 3` with 100-word chunks uses at most about 300. Raise it only if you also raise Ollama's context length (for example `OLLAMA_CONTEXT_LENGTH`).
 
 ```powershell
 $env:VF_RAG_MAX_CONTEXT_WORDS = "800"   # 100-20000; invalid values are logged and ignored
@@ -1357,6 +1372,7 @@ Every endpoint returns JSON (`Content-Type: application/json`).
 | `algo` | `hnsw` (default), `kdtree` or `bruteforce` |
 | `title`, `text`, `question` | Non-empty strings; `text` must contain at least one word |
 | `chunkWords` / `overlapWords` | Integers: 10–1000 / 0 to half of `chunkWords` |
+| `chunkStrategy` | `"sentences"` (default), `"paragraphs"` or `"words"` |
 | `sourceType` / `originalFile` | Strings: 1–32 characters / at most 255 bytes |
 | `offset` / `limit` | Integers: ≥ 0 / 1–1000 |
 | `items` (bulk insert), `ids` + `docIds` (bulk delete) | 1 to 1000 entries |
@@ -1414,15 +1430,17 @@ Results: `PASS`, `FAIL`, or `XFAIL` for a known bug that is tracked but not yet 
 
 The harness runs the server's own code: `chunkText` → `embed` → `retrieveContext` → `buildRagPrompt` → `generate`, the same functions `/doc/ask` uses. Generation uses temperature 0 and a fixed seed.
 
-**Dataset** (`eval/dataset.json`, `vectorforge-rag-v2` since Sprint 5 Task 3): 11 original documents plus an exact second copy of one of them (as if uploaded twice), two long enough to be split into chunks, with deliberate near-misses (photosynthesis vs respiration, TCP vs UDP). It has 51 questions:
+**Dataset** (`eval/dataset.json`, `vectorforge-rag-v3` since Sprint 5 Task 5): 13 original documents plus an exact second copy of one of them (as if uploaded twice), with deliberate near-misses (photosynthesis vs respiration, TCP vs UDP). Most are 110–170 words; four are longer: two of about 500 words and two fictional multi-paragraph manuals of 860 and 1,080 words, added to compare chunking. It has 74 questions:
 
 | Kind | Count | Purpose |
 |---|---|---|
 | `direct` | 33 | Ask about a fact in one document |
 | `paraphrase` | 2 | Share few words with the source text |
-| `private` | 8 | About a fictional handbook, so only the documents can answer them, not the model's own knowledge |
-| `not-in-docs` | 4 | About the handbook, but the answer is not in it: the right answer says so |
+| `private` | 29 | About fictional documents, so only the documents can answer them, not the model's own knowledge |
+| `not-in-docs` | 6 | About a fictional document, but the answer is not in it: the right answer says so |
 | `unanswerable` | 4 | No document is relevant; ideally nothing is retrieved |
+
+Results recorded before Task 5 used v1 (44 questions) or v2 (51 questions, Tasks 3 and 4), so their numbers are not directly comparable with v3.
 
 Each answerable question names an **evidence** phrase that the correct chunk must contain, **expected terms** the answer must mention (`|` separates alternatives), and optionally **reject terms** it must not contain (for example the textbook figure where the document gives a different one).
 
@@ -1430,7 +1448,7 @@ Each answerable question names an **evidence** phrase that the correct chunk mus
 
 | Metric | Meaning |
 |---|---|
-| evidence recall@k | The chunk containing the answer is among the `k` retrieved |
+| evidence recall@k | The chunk containing the answer is among the `k` retrieved. If chunking split the evidence so no chunk contains it whole, it counts as a miss ("evidence split by chunking") |
 | hit@k | Any chunk of the right document is retrieved |
 | MRR@k / full ranking | Average 1/rank of the evidence chunk, within the top `k` / over all chunks |
 | context precision | Share of retrieved chunks that come from the right document |
@@ -1542,6 +1560,40 @@ Same settings (`k=3`, `max-dist=0.5`, `250/30` chunking), dataset v2. Before: th
 - **The filter removes every chunk from other documents** and shortens prompts by about a third. Generation was faster in this run, though latency varies between runs.
 - **Answers did not get more accurate on this dataset.** Its documents are mostly about different topics, so unfiltered retrieval already found the right one; the same three questions fail for the same reasons as in Task 3. The filter matters when documents are alike: the end-to-end check with two near-identical handbooks gets the right staging server from each only when filtered.
 - **The distance cutoff still applies inside a filter.** "What is the rule of 72?" retrieves nothing even when limited to its document, because its answer chunk is at distance 0.533, just past 0.5 (the model then answers from its own knowledge, correctly). With `--max-dist 0.6` scoped recall is 100% (`--no-generate`). The default is unchanged: when you choose a document yourself, passing a higher `maxDistance` (such as `0.6`) is reasonable.
+
+## Sprint 5 Task 5: Chunking Strategies
+
+Retrieval only (`--no-generate`), dataset v3, `k=3`, `max-dist=0.5`; each answerable question is worth about 1.6 points:
+
+| Strategy | Size / overlap | Chunks | Recall@3 | Context precision | MRR@3 | Private recall |
+|---|---|---|---|---|---|---|
+| words (old default) | 250 / 30 | 25 | 96.9% | 75.8% | 0.875 | 96.5% |
+| words | 100 / 15 | 56 | 96.9% | 80.0% | 0.880 | 96.5% |
+| words | 60 / 10 | 90 | 98.4% | 88.0% | 0.833 | 100% |
+| sentences | 250 / 30 | 25 | 98.4% | 76.0% | 0.911 | 100% |
+| sentences | 150 / 20 | 37 | 96.9% | 80.0% | 0.904 | 96.5% |
+| **sentences (new default)** | **100 / 15** | 56 | **100%** | **83.1%** | **0.914** | **100%** |
+| sentences | 60 / 10 | 89 | 93.8% | 87.0% | 0.831 | 93.1% |
+| paragraphs | 250 / 30 | 29 | 93.8% | 75.5% | 0.883 | 89.7% |
+| paragraphs | 100 / 15 | 57 | 98.4% | 81.5% | 0.898 | 96.5% |
+
+Full runs with answers (`eval/results/task5-*.json`):
+
+| | words 250/30 (old default) | sentences 250/30 | sentences 100/15 (new default) |
+|---|---|---|---|
+| Answer accuracy | 61/64 | 61/64 | **63/64** |
+| Answerable, but says the documents lack it | 2 | 1 | 1 |
+| Citing a source / the right source | 95.3% / 95.2% | 96.9% / 96.8% | 98.4% / 96.9% |
+| Not-in-docs: says the documents lack it | 5/6 | 5/6 | 5/6 |
+| Context words per prompt (p50) | 598 | 577 | **246** |
+| Generate latency p50 | 5.9 s | 7.9 s | 6.2 s |
+
+- **No evidence was ever split** by word windows: the overlap (10–30 words) is longer than every evidence phrase. Their weakness is elsewhere: a chunk can start mid-sentence, separating a number from what it describes, and the embedding of such a chunk matches its topic less well. Sentence chunks rank the right chunk higher (MRR 0.875 → 0.911 at the same size).
+- **Misses in long documents were ranking problems.** With 250-word windows, "Where is bottled water stored?" ranked its chunk 4th, behind other chunks of the same manual, and the answer said the documents did not cover it. With 100-word sentence chunks every answer chunk is in the top 3.
+- **Smaller, focused context also fixed the knowledge conflict** from Task 3: "How many ATP…?" is now answered "30 to 32 ATP [1]" as the source says, where with 600-word prompts the model gave the textbook 36–38. The one remaining wrong answer gives only half of a two-part answer, as in every run since Task 3.
+- **Paragraphs did not help**: on these documents, ending chunks at paragraph breaks mostly made chunks smaller and less complete. **Very small chunks** (60 words) lose recall with sentences, since a chunk no longer holds a fact's context.
+- **The distance cutoff still fits**: with the new chunks, 0.45 and 0.5 keep every answer chunk with no off-topic retrieval, and 0.55 lets every unanswerable question through (`eval/results/task5-sweep-sentences-100.json`). The default stays 0.5.
+- **Cost**: 2.2 times as many chunks, so 2.2 times the embedding calls when inserting documents (about 0.1–0.25 s each on the development machine).
 
 **Reproducibility:** retrieval metrics are identical between runs (embeddings are deterministic). Answers are nearly identical: 43 of 44 matched word for word in a repeat run, because Ollama does not guarantee bit-identical output even at temperature 0. Latency varies with machine load; the first run after Ollama starts can be much slower.
 

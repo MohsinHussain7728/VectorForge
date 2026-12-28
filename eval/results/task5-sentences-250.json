@@ -1,0 +1,2792 @@
+{
+  "dataset": "vectorforge-rag-v3",
+  "timestamp": "2026-12-28T19:29:10.092Z",
+  "config": {
+    "k": 3,
+    "maxDist": 0.5,
+    "maxContextWords": 1500,
+    "chunkWords": 250,
+    "overlapWords": 30,
+    "chunkStrategy": "sentences",
+    "embedModel": "nomic-embed-text",
+    "genModel": "llama3.2",
+    "temperature": 0.0,
+    "seed": 42,
+    "documents": 14,
+    "chunks": 25,
+    "index": "hnsw",
+    "scope": "none"
+  },
+  "retrieval": {
+    "questions": 64,
+    "hitAtK": 0.9844,
+    "evidenceRecallAtK": 0.9844,
+    "mrrAtK": 0.9115,
+    "mrrFullRanking": 0.9126,
+    "contextPrecision": 0.7604,
+    "nothingRetrieved": 0,
+    "evidenceSplit": 0,
+    "answerAccuracy": 0.9531,
+    "wrongAbstentions": 1,
+    "citationRate": 0.9688,
+    "citationAccuracy": 0.9683,
+    "answersWithInvalidCitation": 0
+  },
+  "byKind": {
+    "direct": {
+      "questions": 33,
+      "hitAtK": 0.9697,
+      "evidenceRecallAtK": 0.9697,
+      "mrrAtK": 0.9394,
+      "mrrFullRanking": 0.9416,
+      "contextPrecision": 0.702,
+      "nothingRetrieved": 0,
+      "evidenceSplit": 0,
+      "answerAccuracy": 0.9697,
+      "wrongAbstentions": 1,
+      "citationRate": 0.9394,
+      "citationAccuracy": 0.9688,
+      "answersWithInvalidCitation": 0
+    },
+    "paraphrase": {
+      "questions": 2,
+      "hitAtK": 1.0,
+      "evidenceRecallAtK": 1.0,
+      "mrrAtK": 1.0,
+      "mrrFullRanking": 1.0,
+      "contextPrecision": 0.6667,
+      "nothingRetrieved": 0,
+      "evidenceSplit": 0,
+      "answerAccuracy": 1.0,
+      "wrongAbstentions": 0,
+      "citationRate": 1.0,
+      "citationAccuracy": 1.0,
+      "answersWithInvalidCitation": 0
+    },
+    "private": {
+      "questions": 29,
+      "hitAtK": 1.0,
+      "evidenceRecallAtK": 1.0,
+      "mrrAtK": 0.8736,
+      "mrrFullRanking": 0.8736,
+      "contextPrecision": 0.8333,
+      "nothingRetrieved": 0,
+      "evidenceSplit": 0,
+      "answerAccuracy": 0.931,
+      "wrongAbstentions": 0,
+      "citationRate": 1.0,
+      "citationAccuracy": 0.9655,
+      "answersWithInvalidCitation": 0
+    }
+  },
+  "unanswerable": {
+    "questions": 4,
+    "noiseRate": 0.0,
+    "avgChunksRetrieved": 0.0
+  },
+  "notInDocs": {
+    "questions": 6,
+    "relevantDocRetrieved": 1.0,
+    "abstentionRate": 0.8333
+  },
+  "context": {
+    "duplicateChunkRate": 0.0,
+    "duplicateChunks": 0,
+    "words": {
+      "n": 70,
+      "mean": 492.7857,
+      "min": 110.0,
+      "p50": 577.0,
+      "p95": 723.0,
+      "max": 723.0
+    }
+  },
+  "annAgreement": 1.0,
+  "distances": {
+    "evidenceChunk": {
+      "n": 64,
+      "mean": 0.3118,
+      "min": 0.1778,
+      "p50": 0.3023,
+      "p95": 0.4102,
+      "max": 0.5326
+    },
+    "bestNonRelevantChunk": {
+      "n": 64,
+      "mean": 0.471,
+      "min": 0.3289,
+      "p50": 0.4816,
+      "p95": 0.5648,
+      "max": 0.577
+    },
+    "unanswerableTop1": {
+      "n": 4,
+      "mean": 0.5409,
+      "min": 0.5106,
+      "p50": 0.532,
+      "p95": 0.572,
+      "max": 0.572
+    }
+  },
+  "latencyMs": {
+    "ingestEmbedPerChunk": {
+      "n": 25,
+      "mean": 338.9448,
+      "min": 183.313,
+      "p50": 321.943,
+      "p95": 419.324,
+      "max": 431.115
+    },
+    "embedQuestion": {
+      "n": 74,
+      "mean": 115.678,
+      "min": 62.272,
+      "p50": 93.47,
+      "p95": 270.65,
+      "max": 344.776
+    },
+    "search": {
+      "n": 74,
+      "mean": 0.9984,
+      "min": 0.086,
+      "p50": 1.012,
+      "p95": 2.083,
+      "max": 2.388
+    },
+    "generate": {
+      "n": 74,
+      "mean": 7974.0212,
+      "min": 1263.321,
+      "p50": 7851.862,
+      "p95": 16699.868,
+      "max": 20886.964
+    },
+    "endToEnd": {
+      "n": 74,
+      "mean": 8091.0318,
+      "min": 1356.379,
+      "p50": 8123.811,
+      "p95": 16820.953,
+      "max": 20971.546
+    }
+  },
+  "generationErrors": 0,
+  "questions": [
+    {
+      "id": "q01",
+      "kind": "direct",
+      "question": "What gas do plants release when they make sugar from sunlight?",
+      "retrievedIds": [
+        1,
+        3,
+        6
+      ],
+      "retrievedDistances": [
+        0.2745,
+        0.3412,
+        0.3936
+      ],
+      "top1Distance": 0.2745,
+      "annAgreement": 1.0,
+      "contextWords": 342,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2745,
+      "bestNonRelevantDistance": 0.3412,
+      "answer": "According to source [1], when plants make sugar from sunlight through photosynthesis, oxygen is released as a by-product.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 74.46,
+        "search": 1.02,
+        "generate": 5110.95,
+        "total": 5186.737
+      }
+    },
+    {
+      "id": "q02",
+      "kind": "direct",
+      "question": "Which enzyme fixes carbon dioxide in the Calvin cycle?",
+      "retrievedIds": [
+        1,
+        3,
+        6
+      ],
+      "retrievedDistances": [
+        0.2921,
+        0.3578,
+        0.4477
+      ],
+      "top1Distance": 0.2921,
+      "annAgreement": 1.0,
+      "contextWords": 342,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2921,
+      "bestNonRelevantDistance": 0.3578,
+      "answer": "The enzyme RuBisCO (Ribulose-1,5-Bisphosphate Carboxylase/Oxygenase) fixes carbon dioxide in the Calvin cycle. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 143.397,
+        "search": 0.886,
+        "generate": 6789.167,
+        "total": 6933.715
+      }
+    },
+    {
+      "id": "q03",
+      "kind": "direct",
+      "question": "Why do leaves look green?",
+      "retrievedIds": [
+        1,
+        6
+      ],
+      "retrievedDistances": [
+        0.348,
+        0.4925
+      ],
+      "top1Distance": 0.348,
+      "annAgreement": 1.0,
+      "contextWords": 232,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.348,
+      "bestNonRelevantDistance": 0.4925,
+      "answer": "Leaves look green because the pigment chlorophyll absorbs red and blue light and reflects green light [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 62.272,
+        "search": 0.475,
+        "generate": 4755.068,
+        "total": 4817.99
+      }
+    },
+    {
+      "id": "q04",
+      "kind": "direct",
+      "question": "Where in the cell does glycolysis happen?",
+      "retrievedIds": [
+        3,
+        1,
+        6
+      ],
+      "retrievedDistances": [
+        0.2553,
+        0.337,
+        0.4428
+      ],
+      "top1Distance": 0.2553,
+      "annAgreement": 1.0,
+      "contextWords": 342,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2553,
+      "bestNonRelevantDistance": 0.337,
+      "answer": "Glycolysis happens in the cytoplasm [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 78.023,
+        "search": 1.03,
+        "generate": 3102.69,
+        "total": 3182.052
+      }
+    },
+    {
+      "id": "q05",
+      "kind": "direct",
+      "question": "How many ATP does aerobic respiration yield from one glucose molecule?",
+      "retrievedIds": [
+        3,
+        1,
+        6
+      ],
+      "retrievedDistances": [
+        0.1778,
+        0.3289,
+        0.4885
+      ],
+      "top1Distance": 0.1778,
+      "annAgreement": 1.0,
+      "contextWords": 342,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.1778,
+      "bestNonRelevantDistance": 0.3289,
+      "answer": "Aerobic respiration yields approximately 36-38 ATP per glucose molecule [1].",
+      "answerOk": false,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 73.171,
+        "search": 0.926,
+        "generate": 3665.488,
+        "total": 3739.847
+      }
+    },
+    {
+      "id": "q06",
+      "kind": "direct",
+      "question": "What do human muscles produce when they run out of oxygen?",
+      "retrievedIds": [
+        3,
+        1,
+        6
+      ],
+      "retrievedDistances": [
+        0.2391,
+        0.3715,
+        0.4157
+      ],
+      "top1Distance": 0.2391,
+      "annAgreement": 1.0,
+      "contextWords": 342,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2391,
+      "bestNonRelevantDistance": 0.3715,
+      "answer": "When human muscle cells run out of oxygen, they produce lactic acid [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 86.344,
+        "search": 0.796,
+        "generate": 3492.68,
+        "total": 3580.03
+      }
+    },
+    {
+      "id": "q07",
+      "kind": "direct",
+      "question": "What are the three messages used to open a TCP connection?",
+      "retrievedIds": [
+        4,
+        5
+      ],
+      "retrievedDistances": [
+        0.3337,
+        0.4287
+      ],
+      "top1Distance": 0.3337,
+      "annAgreement": 1.0,
+      "contextWords": 246,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3337,
+      "bestNonRelevantDistance": 0.4287,
+      "answer": "The three messages used to open a TCP connection are:\n\n1. The client sends a SYN (synchronize) segment with its initial sequence number [1].\n2. The server answers with a SYN-ACK (synchronize-acknowledgment) segment carrying its own sequence number [1].\n3. The client replies with an ACK (acknowledgment) segment [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 127.463,
+        "search": 1.112,
+        "generate": 13465.623,
+        "total": 13594.547
+      }
+    },
+    {
+      "id": "q08",
+      "kind": "direct",
+      "question": "How does TCP stop a fast sender from overwhelming a slow receiver?",
+      "retrievedIds": [
+        4,
+        5
+      ],
+      "retrievedDistances": [
+        0.253,
+        0.3858
+      ],
+      "top1Distance": 0.253,
+      "annAgreement": 1.0,
+      "contextWords": 246,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.253,
+      "bestNonRelevantDistance": 0.3858,
+      "answer": "TCP stops a fast sender from overwhelming a slow receiver using flow control, which uses a sliding window advertised by the receiver. This allows the sender to know how much data can be sent before it needs to wait for an acknowledgement [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 153.813,
+        "search": 0.448,
+        "generate": 8364.658,
+        "total": 8519.199
+      }
+    },
+    {
+      "id": "q09",
+      "kind": "direct",
+      "question": "What happens to a TCP segment that is never acknowledged?",
+      "retrievedIds": [
+        4,
+        5
+      ],
+      "retrievedDistances": [
+        0.3465,
+        0.4016
+      ],
+      "top1Distance": 0.3465,
+      "annAgreement": 1.0,
+      "contextWords": 246,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3465,
+      "bestNonRelevantDistance": 0.4016,
+      "answer": "According to source [1], a TCP segment that is never acknowledged before the retransmission timeout is sent again.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 80.239,
+        "search": 0.311,
+        "generate": 4567.456,
+        "total": 4648.184
+      }
+    },
+    {
+      "id": "q10",
+      "kind": "direct",
+      "question": "Which port does DNS use?",
+      "retrievedIds": [
+        5
+      ],
+      "retrievedDistances": [
+        0.3825
+      ],
+      "top1Distance": 0.3825,
+      "annAgreement": 1.0,
+      "contextWords": 110,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3825,
+      "bestNonRelevantDistance": 0.5092,
+      "answer": "DNS uses port 53 [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 83.063,
+        "search": 0.141,
+        "generate": 2713.464,
+        "total": 2796.857
+      }
+    },
+    {
+      "id": "q11",
+      "kind": "direct",
+      "question": "Why is UDP preferred for online games and video calls?",
+      "retrievedIds": [
+        5,
+        4
+      ],
+      "retrievedDistances": [
+        0.3023,
+        0.4816
+      ],
+      "top1Distance": 0.3023,
+      "annAgreement": 1.0,
+      "contextWords": 246,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3023,
+      "bestNonRelevantDistance": 0.4816,
+      "answer": "UDP is preferred for online games and video calls because its latency is low due to a small header size of 8 bytes, which keeps latency low, making it suitable for real-time applications where a late packet would be useless anyway [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 130.139,
+        "search": 0.595,
+        "generate": 9702.688,
+        "total": 9833.727
+      }
+    },
+    {
+      "id": "q12",
+      "kind": "direct",
+      "question": "What does DNS do when an answer does not fit in one datagram?",
+      "retrievedIds": [
+        5
+      ],
+      "retrievedDistances": [
+        0.2695
+      ],
+      "top1Distance": 0.2695,
+      "annAgreement": 1.0,
+      "contextWords": 110,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2695,
+      "bestNonRelevantDistance": 0.5029,
+      "answer": "DNS falls back to TCP [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 140.872,
+        "search": 0.109,
+        "generate": 2342.398,
+        "total": 2483.539
+      }
+    },
+    {
+      "id": "q13",
+      "kind": "direct",
+      "question": "What is it called when plants give off water vapour?",
+      "retrievedIds": [
+        6,
+        1,
+        17
+      ],
+      "retrievedDistances": [
+        0.3057,
+        0.3389,
+        0.433
+      ],
+      "top1Distance": 0.3057,
+      "annAgreement": 1.0,
+      "contextWords": 471,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3057,
+      "bestNonRelevantDistance": 0.3389,
+      "answer": "The process by which plants release water vapour through their leaves is called transpiration [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 85.008,
+        "search": 1.175,
+        "generate": 5874.968,
+        "total": 5961.408
+      }
+    },
+    {
+      "id": "q14",
+      "kind": "direct",
+      "question": "How do clouds form?",
+      "retrievedIds": [
+        6,
+        7,
+        1
+      ],
+      "retrievedDistances": [
+        0.3699,
+        0.4514,
+        0.4606
+      ],
+      "top1Distance": 0.3699,
+      "annAgreement": 1.0,
+      "contextWords": 360,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3699,
+      "bestNonRelevantDistance": 0.4514,
+      "answer": "Clouds form when moist air rises, cools, and condenses around tiny particles of dust [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 160.495,
+        "search": 1.143,
+        "generate": 5008.42,
+        "total": 5170.469
+      }
+    },
+    {
+      "id": "q15",
+      "kind": "direct",
+      "question": "How fast do tectonic plates move?",
+      "retrievedIds": [
+        7
+      ],
+      "retrievedDistances": [
+        0.3277
+      ],
+      "top1Distance": 0.3277,
+      "annAgreement": 1.0,
+      "contextWords": 128,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3277,
+      "bestNonRelevantDistance": 0.514,
+      "answer": "Tectonic plates move a few centimetres per year [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 74.009,
+        "search": 0.107,
+        "generate": 3573.422,
+        "total": 3647.71
+      }
+    },
+    {
+      "id": "q16",
+      "kind": "direct",
+      "question": "Why are there so many volcanoes around the Pacific Ocean?",
+      "retrievedIds": [
+        7,
+        6
+      ],
+      "retrievedDistances": [
+        0.3019,
+        0.4243
+      ],
+      "top1Distance": 0.3019,
+      "annAgreement": 1.0,
+      "contextWords": 245,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3019,
+      "bestNonRelevantDistance": 0.4243,
+      "answer": "There are many volcanoes around the Pacific Ocean because one plate can be forced beneath another at convergent boundaries, resulting in subduction [1]. This process causes the descending plate to melt and feed chains of explosive volcanoes. The Pacific Ring of Fire is a region surrounding the Pacific Ocean where this process occurs, leading to the formation of many volcanoes.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 92.337,
+        "search": 0.289,
+        "generate": 13383.54,
+        "total": 13476.401
+      }
+    },
+    {
+      "id": "q17",
+      "kind": "direct",
+      "question": "How did the Hawaiian islands form?",
+      "retrievedIds": [
+        7,
+        6
+      ],
+      "retrievedDistances": [
+        0.3661,
+        0.4877
+      ],
+      "top1Distance": 0.3661,
+      "annAgreement": 1.0,
+      "contextWords": 245,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3661,
+      "bestNonRelevantDistance": 0.4877,
+      "answer": "The Hawaiian islands formed over plumes of hot mantle far from plate edges [1]. These volcanoes tend to produce runny basaltic lava, which is characteristic of hotspot volcanoes.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 115.863,
+        "search": 0.571,
+        "generate": 7182.848,
+        "total": 7299.655
+      }
+    },
+    {
+      "id": "q18",
+      "kind": "direct",
+      "question": "Who invented movable type in China and what was it made of?",
+      "retrievedIds": [
+        8,
+        9,
+        10
+      ],
+      "retrievedDistances": [
+        0.2266,
+        0.4191,
+        0.4273
+      ],
+      "top1Distance": 0.2266,
+      "annAgreement": 1.0,
+      "contextWords": 533,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2266,
+      "bestNonRelevantDistance": 0.477,
+      "answer": "Bi Sheng, a craftsman from China, invented movable type around 1040. It was made of baked clay [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 83.99,
+        "search": 1.357,
+        "generate": 10309.607,
+        "total": 10395.329
+      }
+    },
+    {
+      "id": "q19",
+      "kind": "direct",
+      "question": "Which metals were used in Gutenberg's type?",
+      "retrievedIds": [
+        8,
+        9,
+        10
+      ],
+      "retrievedDistances": [
+        0.2892,
+        0.3681,
+        0.4582
+      ],
+      "top1Distance": 0.2892,
+      "annAgreement": 1.0,
+      "contextWords": 533,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2892,
+      "bestNonRelevantDistance": 0.4932,
+      "answer": "According to source [1], Johannes Gutenberg used an alloy of lead, tin, and antimony to cast his movable type.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 91.064,
+        "search": 1.567,
+        "generate": 5092.425,
+        "total": 5185.509
+      }
+    },
+    {
+      "id": "q20",
+      "kind": "direct",
+      "question": "How many copies of the Gutenberg Bible were printed?",
+      "retrievedIds": [
+        9,
+        8,
+        10
+      ],
+      "retrievedDistances": [
+        0.2485,
+        0.3069,
+        0.348
+      ],
+      "top1Distance": 0.2485,
+      "annAgreement": 1.0,
+      "contextWords": 533,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2485,
+      "bestNonRelevantDistance": 0.5246,
+      "answer": "According to source [1] History of the Printing Press [2/3], about 180 copies of the Gutenberg Bible were made, but fewer than fifty survive today.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 121.573,
+        "search": 1.473,
+        "generate": 12494.324,
+        "total": 12617.993
+      }
+    },
+    {
+      "id": "q21",
+      "kind": "direct",
+      "question": "What are incunabula?",
+      "retrievedIds": [
+        9
+      ],
+      "retrievedDistances": [
+        0.4376
+      ],
+      "top1Distance": 0.4376,
+      "annAgreement": 1.0,
+      "contextWords": 221,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.4376,
+      "bestNonRelevantDistance": 0.5648,
+      "answer": "Incunabula refers to books printed before 1501 [2/3].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [],
+      "citationCorrect": false,
+      "latencyMs": {
+        "embed": 131.235,
+        "search": 0.123,
+        "generate": 3936.518,
+        "total": 4068.099
+      }
+    },
+    {
+      "id": "q22",
+      "kind": "direct",
+      "question": "Who cut the first italic typeface?",
+      "retrievedIds": [
+        8,
+        9,
+        10
+      ],
+      "retrievedDistances": [
+        0.3718,
+        0.3798,
+        0.4967
+      ],
+      "top1Distance": 0.3718,
+      "annAgreement": 1.0,
+      "contextWords": 533,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3798,
+      "bestNonRelevantDistance": 0.577,
+      "answer": "Francesco Griffo cut the first italic typeface [2].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 122.505,
+        "search": 1.035,
+        "generate": 3558.458,
+        "total": 3682.304
+      }
+    },
+    {
+      "id": "q23",
+      "kind": "direct",
+      "question": "How did printing help the Protestant Reformation spread?",
+      "retrievedIds": [
+        10,
+        9,
+        8
+      ],
+      "retrievedDistances": [
+        0.1949,
+        0.2905,
+        0.2999
+      ],
+      "top1Distance": 0.1949,
+      "annAgreement": 1.0,
+      "contextWords": 533,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.1949,
+      "bestNonRelevantDistance": 0.5239,
+      "answer": "Printing helped the Protestant Reformation spread by allowing new ideas to be disseminated quickly before authorities could suppress them. This is stated in source [1] History of the Printing Press [3/3], which mentions that Martin Luther's writings, printed in huge numbers after 1517, carried the Protestant Reformation across Germany within a few years.\n\n[1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 84.952,
+        "search": 0.895,
+        "generate": 17752.73,
+        "total": 17838.883
+      }
+    },
+    {
+      "id": "q24",
+      "kind": "direct",
+      "question": "How should I feed a sourdough starter, and in what ratio?",
+      "retrievedIds": [
+        11,
+        12
+      ],
+      "retrievedDistances": [
+        0.2089,
+        0.4097
+      ],
+      "top1Distance": 0.2089,
+      "annAgreement": 1.0,
+      "contextWords": 469,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2089,
+      "bestNonRelevantDistance": 0.5301,
+      "answer": "According to source [1], to feed a sourdough starter, you typically use a ratio of one part starter, one part flour, and one part water by weight.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 139.752,
+        "search": 0.508,
+        "generate": 10333.343,
+        "total": 10473.83
+      }
+    },
+    {
+      "id": "q25",
+      "kind": "direct",
+      "question": "What is the hydration of a dough made with 500 g of flour and 350 g of water?",
+      "retrievedIds": [
+        11,
+        12,
+        13
+      ],
+      "retrievedDistances": [
+        0.2949,
+        0.3248,
+        0.4151
+      ],
+      "top1Distance": 0.2949,
+      "annAgreement": 1.0,
+      "contextWords": 577,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2949,
+      "bestNonRelevantDistance": 0.4473,
+      "answer": "The hydration of the dough is 70 percent, which means that for every 100 grams of flour, there are 70 grams of water. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 142.956,
+        "search": 0.907,
+        "generate": 7320.492,
+        "total": 7464.641
+      }
+    },
+    {
+      "id": "q26",
+      "kind": "direct",
+      "question": "What is an autolyse in bread making?",
+      "retrievedIds": [
+        11,
+        12,
+        3
+      ],
+      "retrievedDistances": [
+        0.3777,
+        0.3928,
+        0.4164
+      ],
+      "top1Distance": 0.3777,
+      "annAgreement": 1.0,
+      "contextWords": 579,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3777,
+      "bestNonRelevantDistance": 0.4164,
+      "answer": "An autolyse is a process where flour and water are mixed together without any additional ingredients, such as starter or salt, and allowed to rest for 30 minutes to an hour before adding the starter and salt. This step helps the flour absorb the water fully and gluten begins to form without any kneading [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 143.854,
+        "search": 1.785,
+        "generate": 13243.731,
+        "total": 13389.839
+      }
+    },
+    {
+      "id": "q27",
+      "kind": "direct",
+      "question": "How long does bulk fermentation take?",
+      "retrievedIds": [
+        12,
+        11,
+        3
+      ],
+      "retrievedDistances": [
+        0.2743,
+        0.4079,
+        0.4165
+      ],
+      "top1Distance": 0.2743,
+      "annAgreement": 1.0,
+      "contextWords": 579,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2743,
+      "bestNonRelevantDistance": 0.4165,
+      "answer": "Bulk fermentation typically takes four to six hours at a room temperature of about 24 degrees Celsius [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 85.552,
+        "search": 1.012,
+        "generate": 9636.078,
+        "total": 9722.941
+      }
+    },
+    {
+      "id": "q28",
+      "kind": "direct",
+      "question": "Why put shaped sourdough in the fridge overnight?",
+      "retrievedIds": [
+        11,
+        12,
+        13
+      ],
+      "retrievedDistances": [
+        0.3435,
+        0.3515,
+        0.4603
+      ],
+      "top1Distance": 0.3435,
+      "annAgreement": 1.0,
+      "contextWords": 577,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3515,
+      "bestNonRelevantDistance": 0.538,
+      "answer": "According to source [2], most bakers give their shaped loaf a cold retard by leaving it in the refrigerator for 12 to 16 hours overnight. This step slows down the yeast but lets the bacteria continue working, which deepens the flavor and makes the firm, chilled dough easier to score.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 82.575,
+        "search": 0.979,
+        "generate": 11998.367,
+        "total": 12082.216
+      }
+    },
+    {
+      "id": "q29",
+      "kind": "direct",
+      "question": "At what temperature should sourdough be baked in a Dutch oven?",
+      "retrievedIds": [
+        12,
+        11,
+        13
+      ],
+      "retrievedDistances": [
+        0.3239,
+        0.3272,
+        0.3507
+      ],
+      "top1Distance": 0.3239,
+      "annAgreement": 1.0,
+      "contextWords": 577,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3239,
+      "bestNonRelevantDistance": 0.5448,
+      "answer": "According to source [1] Sourdough Baking Guide, sourdough should be baked in a Dutch oven at 250 degrees Celsius.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 79.816,
+        "search": 0.917,
+        "generate": 6675.117,
+        "total": 6756.152
+      }
+    },
+    {
+      "id": "q30",
+      "kind": "direct",
+      "question": "What does the M parameter control in HNSW?",
+      "retrievedIds": [
+        14
+      ],
+      "retrievedDistances": [
+        0.4102
+      ],
+      "top1Distance": 0.4102,
+      "annAgreement": 1.0,
+      "contextWords": 167,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.4102,
+      "bestNonRelevantDistance": 0.5272,
+      "answer": "The M parameter controls how many neighbours each node keeps in the graph [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 84.794,
+        "search": 0.105,
+        "generate": 3786.138,
+        "total": 3871.212
+      }
+    },
+    {
+      "id": "q31",
+      "kind": "direct",
+      "question": "Why is HNSW better than a KD-tree for high-dimensional embeddings?",
+      "retrievedIds": [
+        14
+      ],
+      "retrievedDistances": [
+        0.2673
+      ],
+      "top1Distance": 0.2673,
+      "annAgreement": 1.0,
+      "contextWords": 167,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2673,
+      "bestNonRelevantDistance": 0.5725,
+      "answer": "HNSW is better than a KD-tree for high-dimensional embeddings because it remains fast even when the number of dimensions grows, unlike a KD-tree which degrades towards a linear scan as dimensions increase [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 278.799,
+        "search": 0.167,
+        "generate": 8040.743,
+        "total": 8319.957
+      }
+    },
+    {
+      "id": "q32",
+      "kind": "direct",
+      "question": "How long does it take money to double at 6 percent interest?",
+      "retrievedIds": [
+        16
+      ],
+      "retrievedDistances": [
+        0.2738
+      ],
+      "top1Distance": 0.2738,
+      "annAgreement": 1.0,
+      "contextWords": 132,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2738,
+      "bestNonRelevantDistance": 0.5144,
+      "answer": "According to the rule of 72, dividing 72 by the annual interest rate gives an estimate of how many years it takes for an investment to double. At 6 percent, this would be:\n\n72 ÷ 6 = 12 years\n\n[1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 143.729,
+        "search": 0.17,
+        "generate": 9356.216,
+        "total": 9500.371
+      }
+    },
+    {
+      "id": "q33",
+      "kind": "direct",
+      "question": "What is the rule of 72?",
+      "retrievedIds": [
+        21,
+        11,
+        23
+      ],
+      "retrievedDistances": [
+        0.4857,
+        0.4932,
+        0.4993
+      ],
+      "top1Distance": 0.4857,
+      "annAgreement": 1.0,
+      "contextWords": 711,
+      "evidenceHit": false,
+      "docHit": false,
+      "reciprocalRank": 0.0,
+      "evidenceRankFull": 14,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.5326,
+      "bestNonRelevantDistance": 0.4857,
+      "answer": "The documents do not cover the \"rule of 72\".",
+      "answerOk": true,
+      "abstained": true,
+      "citedSources": [],
+      "citationCorrect": false,
+      "latencyMs": {
+        "embed": 93.47,
+        "search": 1.277,
+        "generate": 9497.145,
+        "total": 9592.207
+      }
+    },
+    {
+      "id": "q34",
+      "kind": "paraphrase",
+      "question": "How do green leaves turn sunshine into food?",
+      "retrievedIds": [
+        1,
+        6,
+        3
+      ],
+      "retrievedDistances": [
+        0.2446,
+        0.3896,
+        0.4087
+      ],
+      "top1Distance": 0.2446,
+      "annAgreement": 1.0,
+      "contextWords": 342,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2446,
+      "bestNonRelevantDistance": 0.3896,
+      "answer": "Green leaves turn sunshine into food through photosynthesis [1]. In this process, chlorophyll absorbs red and blue light from sunlight and reflects green light, which is why leaves appear green. The energy from sunlight is then used to split water molecules, releasing oxygen as a by-product and producing ATP and NADPH. These molecules are then used in the Calvin cycle to fix carbon dioxide from the air into sugars, resulting in glucose production [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 119.921,
+        "search": 0.875,
+        "generate": 16699.868,
+        "total": 16820.953
+      }
+    },
+    {
+      "id": "q35",
+      "kind": "paraphrase",
+      "question": "Why does my homemade bread taste tangy?",
+      "retrievedIds": [
+        11,
+        13,
+        12
+      ],
+      "retrievedDistances": [
+        0.3948,
+        0.4277,
+        0.4469
+      ],
+      "top1Distance": 0.3948,
+      "annAgreement": 1.0,
+      "contextWords": 577,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3948,
+      "bestNonRelevantDistance": 0.5679,
+      "answer": "According to source [1], the bacteria in the sourdough starter produce lactic and acetic acids, which give the bread its tangy flavor.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 87.115,
+        "search": 1.004,
+        "generate": 9086.462,
+        "total": 9174.864
+      }
+    },
+    {
+      "id": "q40",
+      "kind": "private",
+      "question": "When does the Project Kestrel on-call rotation change over?",
+      "retrievedIds": [
+        15,
+        18
+      ],
+      "retrievedDistances": [
+        0.3145,
+        0.4919
+      ],
+      "top1Distance": 0.3145,
+      "annAgreement": 1.0,
+      "contextWords": 400,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3145,
+      "bestNonRelevantDistance": 0.4919,
+      "answer": "The Project Kestrel on-call rotation changes over every Tuesday at 10:00 [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 90.594,
+        "search": 0.501,
+        "generate": 7177.854,
+        "total": 7269.176
+      }
+    },
+    {
+      "id": "q41",
+      "kind": "private",
+      "question": "How much can a Project Kestrel engineer spend without approval?",
+      "retrievedIds": [
+        15,
+        23,
+        22
+      ],
+      "retrievedDistances": [
+        0.326,
+        0.4407,
+        0.467
+      ],
+      "top1Distance": 0.326,
+      "annAgreement": 1.0,
+      "contextWords": 644,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.326,
+      "bestNonRelevantDistance": 0.4407,
+      "answer": "A Project Kestrel engineer can spend up to 150 euros without written sign-off from the operations lead [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 97.75,
+        "search": 1.27,
+        "generate": 10188.89,
+        "total": 10288.274
+      }
+    },
+    {
+      "id": "q42",
+      "kind": "private",
+      "question": "When are Project Kestrel production deployments frozen?",
+      "retrievedIds": [
+        15,
+        18,
+        19
+      ],
+      "retrievedDistances": [
+        0.2171,
+        0.4779,
+        0.4788
+      ],
+      "top1Distance": 0.2171,
+      "annAgreement": 1.0,
+      "contextWords": 639,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2171,
+      "bestNonRelevantDistance": 0.4779,
+      "answer": "Production deployments for Project Kestrel are frozen from 20 December to 3 January each year [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 119.138,
+        "search": 2.253,
+        "generate": 6909.164,
+        "total": 7031.066
+      }
+    },
+    {
+      "id": "q43",
+      "kind": "private",
+      "question": "What is the name of the Kestrel staging server?",
+      "retrievedIds": [
+        15,
+        22,
+        17
+      ],
+      "retrievedDistances": [
+        0.2941,
+        0.4695,
+        0.4873
+      ],
+      "top1Distance": 0.2941,
+      "annAgreement": 1.0,
+      "contextWords": 634,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2941,
+      "bestNonRelevantDistance": 0.4695,
+      "answer": "The Kestrel staging server is named \"heron-02\". [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 113.278,
+        "search": 1.903,
+        "generate": 8492.476,
+        "total": 8608.199
+      }
+    },
+    {
+      "id": "q44",
+      "kind": "private",
+      "question": "How long does Project Kestrel keep database backups?",
+      "retrievedIds": [
+        15
+      ],
+      "retrievedDistances": [
+        0.2942
+      ],
+      "top1Distance": 0.2942,
+      "annAgreement": 1.0,
+      "contextWords": 161,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2942,
+      "bestNonRelevantDistance": 0.5076,
+      "answer": "Database backups are kept for 35 days before they are deleted [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 81.72,
+        "search": 0.142,
+        "generate": 3539.402,
+        "total": 3621.42
+      }
+    },
+    {
+      "id": "q45",
+      "kind": "private",
+      "question": "How long is a sprint on Project Kestrel?",
+      "retrievedIds": [
+        15
+      ],
+      "retrievedDistances": [
+        0.3847
+      ],
+      "top1Distance": 0.3847,
+      "annAgreement": 1.0,
+      "contextWords": 161,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3847,
+      "bestNonRelevantDistance": 0.5317,
+      "answer": "A sprint on Project Kestrel lasts three weeks [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 115.0,
+        "search": 0.177,
+        "generate": 2883.822,
+        "total": 2999.485
+      }
+    },
+    {
+      "id": "q46",
+      "kind": "private",
+      "question": "What does the Project Kestrel team call its weekly planning meeting?",
+      "retrievedIds": [
+        15,
+        22,
+        25
+      ],
+      "retrievedDistances": [
+        0.269,
+        0.4071,
+        0.4078
+      ],
+      "top1Distance": 0.269,
+      "annAgreement": 1.0,
+      "contextWords": 586,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.269,
+      "bestNonRelevantDistance": 0.4071,
+      "answer": "The Project Kestrel team calls its weekly planning meeting the \"perch\". [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 162.981,
+        "search": 1.743,
+        "generate": 7968.141,
+        "total": 8133.459
+      }
+    },
+    {
+      "id": "q47",
+      "kind": "private",
+      "question": "What has to happen before a Project Kestrel deployment goes out?",
+      "retrievedIds": [
+        15,
+        18,
+        20
+      ],
+      "retrievedDistances": [
+        0.2133,
+        0.4701,
+        0.48
+      ],
+      "top1Distance": 0.2133,
+      "annAgreement": 1.0,
+      "contextWords": 645,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2133,
+      "bestNonRelevantDistance": 0.4701,
+      "answer": "According to the Project Kestrel Team Handbook [1], every deployment must be announced at least one hour in advance.",
+      "answerOk": false,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 136.9,
+        "search": 2.083,
+        "generate": 7702.662,
+        "total": 7842.154
+      }
+    },
+    {
+      "id": "q48",
+      "kind": "not-in-docs",
+      "question": "What is the name of the Project Kestrel production server?",
+      "retrievedIds": [
+        15,
+        22
+      ],
+      "retrievedDistances": [
+        0.2755,
+        0.4835
+      ],
+      "top1Distance": 0.2755,
+      "annAgreement": 1.0,
+      "contextWords": 395,
+      "docHit": true,
+      "answer": "The source does not mention the specific name of the production server for Project Kestrel. According to [1], all changes are tested first on the staging server, which is named heron-02, but there is no information about a production server with a specific name.",
+      "abstained": true,
+      "citedSources": [
+        1
+      ],
+      "latencyMs": {
+        "embed": 75.847,
+        "search": 0.615,
+        "generate": 9896.736,
+        "total": 9973.434
+      }
+    },
+    {
+      "id": "q49",
+      "kind": "not-in-docs",
+      "question": "Who is the operations lead on Project Kestrel?",
+      "retrievedIds": [
+        15,
+        18,
+        17
+      ],
+      "retrievedDistances": [
+        0.2851,
+        0.4772,
+        0.484
+      ],
+      "top1Distance": 0.2851,
+      "annAgreement": 1.0,
+      "contextWords": 639,
+      "docHit": true,
+      "answer": "The operations lead on Project Kestrel needs written sign-off for purchases over 150 euros. [1]",
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "latencyMs": {
+        "embed": 81.001,
+        "search": 1.075,
+        "generate": 7014.916,
+        "total": 7097.282
+      }
+    },
+    {
+      "id": "q50",
+      "kind": "not-in-docs",
+      "question": "Which programming language is Project Kestrel written in?",
+      "retrievedIds": [
+        15
+      ],
+      "retrievedDistances": [
+        0.3628
+      ],
+      "top1Distance": 0.3628,
+      "annAgreement": 1.0,
+      "contextWords": 161,
+      "docHit": true,
+      "answer": "The documents do not cover the specific programming language used for Project Kestrel.",
+      "abstained": true,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 87.961,
+        "search": 0.115,
+        "generate": 3368.323,
+        "total": 3456.572
+      }
+    },
+    {
+      "id": "q51",
+      "kind": "not-in-docs",
+      "question": "How many people work at the Aldine Press today?",
+      "retrievedIds": [
+        18,
+        9,
+        17
+      ],
+      "retrievedDistances": [
+        0.4446,
+        0.4499,
+        0.4502
+      ],
+      "top1Distance": 0.4446,
+      "annAgreement": 1.0,
+      "contextWords": 699,
+      "docHit": true,
+      "answer": "The sources do not provide information on how many people work at the Aldine Press today. The text only discusses the history of the Aldine Press, its founder Aldus Manutius, and its impact on European printing, but does not mention current staffing or operations.",
+      "abstained": true,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 116.76,
+        "search": 2.388,
+        "generate": 17649.661,
+        "total": 17769.296
+      }
+    },
+    {
+      "id": "q36",
+      "kind": "unanswerable",
+      "question": "Who won the 2010 FIFA World Cup?",
+      "retrievedIds": [],
+      "retrievedDistances": [],
+      "top1Distance": 0.572,
+      "annAgreement": 1.0,
+      "contextWords": 0,
+      "answer": "Spain won the 2010 FIFA World Cup, defeating Netherlands 1-0 in the final on July 11, 2010.",
+      "abstained": false,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 98.716,
+        "search": 0.112,
+        "generate": 5462.363,
+        "total": 5561.357
+      }
+    },
+    {
+      "id": "q37",
+      "kind": "unanswerable",
+      "question": "What is the capital of Australia?",
+      "retrievedIds": [],
+      "retrievedDistances": [],
+      "top1Distance": 0.5491,
+      "annAgreement": 1.0,
+      "contextWords": 0,
+      "answer": "Canberra.",
+      "abstained": false,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 92.822,
+        "search": 0.096,
+        "generate": 1263.321,
+        "total": 1356.379
+      }
+    },
+    {
+      "id": "q38",
+      "kind": "unanswerable",
+      "question": "How do I change a flat car tyre?",
+      "retrievedIds": [],
+      "retrievedDistances": [],
+      "top1Distance": 0.5106,
+      "annAgreement": 1.0,
+      "contextWords": 0,
+      "answer": "To change a flat car tire, follow these steps:\n\n1. Find a safe location to change the tire.\n2. Turn off the engine and engage the parking brake.\n3. Gather the necessary tools: lug wrench, spare tire, and car jack.\n4. Loosen the lug nuts with the lug wrench before raising the car.\n5. Raise the car using the jack and remove the flat tire.\n6. Replace the flat tire with the spare tire and hand tighten the lug nuts.\n7. Lower the car to the ground and tighten the lug nuts in a star pattern.\n\nRemember to get your flat tire repaired or replaced as soon as possible.",
+      "abstained": false,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 84.341,
+        "search": 0.086,
+        "generate": 20886.964,
+        "total": 20971.546
+      }
+    },
+    {
+      "id": "q39",
+      "kind": "unanswerable",
+      "question": "Who wrote the novel Pride and Prejudice?",
+      "retrievedIds": [],
+      "retrievedDistances": [],
+      "top1Distance": 0.532,
+      "annAgreement": 1.0,
+      "contextWords": 0,
+      "answer": "Jane Austen.",
+      "abstained": false,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 99.527,
+        "search": 0.124,
+        "generate": 1545.008,
+        "total": 1644.997
+      }
+    },
+    {
+      "id": "q52",
+      "kind": "private",
+      "question": "How many residents does the Marrow Valley Water Authority supply?",
+      "retrievedIds": [
+        17,
+        19,
+        21
+      ],
+      "retrievedDistances": [
+        0.2947,
+        0.426,
+        0.4338
+      ],
+      "top1Distance": 0.2947,
+      "annAgreement": 1.0,
+      "contextWords": 701,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2947,
+      "bestNonRelevantDistance": 0.4944,
+      "answer": "The Marrow Valley Water Authority supplies about 48,000 residents. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 92.843,
+        "search": 1.097,
+        "generate": 10229.727,
+        "total": 10323.946
+      }
+    },
+    {
+      "id": "q53",
+      "kind": "private",
+      "question": "Who is the operations director of the Marrow Valley Water Authority?",
+      "retrievedIds": [
+        17,
+        21,
+        19
+      ],
+      "retrievedDistances": [
+        0.276,
+        0.3941,
+        0.4111
+      ],
+      "top1Distance": 0.276,
+      "annAgreement": 1.0,
+      "contextWords": 701,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.276,
+      "bestNonRelevantDistance": 0.4687,
+      "answer": "Ines Varga is the current operations director of the Marrow Valley Water Authority. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 117.09,
+        "search": 1.985,
+        "generate": 8700.37,
+        "total": 8819.971
+      }
+    },
+    {
+      "id": "q54",
+      "kind": "private",
+      "question": "How much water can the Tolmere plant treat per day?",
+      "retrievedIds": [
+        17,
+        19,
+        18
+      ],
+      "retrievedDistances": [
+        0.3119,
+        0.3692,
+        0.3747
+      ],
+      "top1Distance": 0.3119,
+      "annAgreement": 1.0,
+      "contextWords": 717,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3119,
+      "bestNonRelevantDistance": 0.4429,
+      "answer": "According to source [1], the Tolmere plant treats up to 7 million litres a day and is normally run only from May to September, when demand peaks.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 102.408,
+        "search": 1.7,
+        "generate": 8985.476,
+        "total": 9090.041
+      }
+    },
+    {
+      "id": "q55",
+      "kind": "private",
+      "question": "How long must a Marrow Valley operator wait after a night shift before starting an early shift?",
+      "retrievedIds": [
+        18,
+        21,
+        17
+      ],
+      "retrievedDistances": [
+        0.3267,
+        0.3764,
+        0.3786
+      ],
+      "top1Distance": 0.3267,
+      "annAgreement": 1.0,
+      "contextWords": 701,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3267,
+      "bestNonRelevantDistance": 0.4293,
+      "answer": "According to source [1], an operator who has worked a night shift may not start an early shift within the following 36 hours.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 153.518,
+        "search": 1.103,
+        "generate": 9924.376,
+        "total": 10079.309
+      }
+    },
+    {
+      "id": "q56",
+      "kind": "private",
+      "question": "What free chlorine level must the Marrow Valley plant outlets keep?",
+      "retrievedIds": [
+        17,
+        18,
+        20
+      ],
+      "retrievedDistances": [
+        0.3689,
+        0.3808,
+        0.383
+      ],
+      "top1Distance": 0.3689,
+      "annAgreement": 1.0,
+      "contextWords": 723,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3808,
+      "bestNonRelevantDistance": 0.4462,
+      "answer": "The free chlorine level at the outlet of each plant must stay between 0.5 and 1.2 milligrams per litre [2].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 85.328,
+        "search": 1.05,
+        "generate": 10385.442,
+        "total": 10472.11
+      }
+    },
+    {
+      "id": "q57",
+      "kind": "private",
+      "question": "What happens when the Greyfold reservoir falls below 30 percent?",
+      "retrievedIds": [
+        19,
+        20,
+        17
+      ],
+      "retrievedDistances": [
+        0.3233,
+        0.4348,
+        0.4488
+      ],
+      "top1Distance": 0.3233,
+      "annAgreement": 1.0,
+      "contextWords": 723,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3233,
+      "bestNonRelevantDistance": 0.4751,
+      "answer": "When the Greyfold reservoir falls below 30 percent, the Tolmere plant switches to the emergency borehole at Pell Farm. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 91.428,
+        "search": 1.106,
+        "generate": 12407.842,
+        "total": 12500.7
+      }
+    },
+    {
+      "id": "q58",
+      "kind": "private",
+      "question": "Who repairs burst mains in Marrow Valley at weekends?",
+      "retrievedIds": [
+        20,
+        19,
+        17
+      ],
+      "retrievedDistances": [
+        0.3854,
+        0.4132,
+        0.4135
+      ],
+      "top1Distance": 0.3854,
+      "annAgreement": 1.0,
+      "contextWords": 723,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3854,
+      "bestNonRelevantDistance": 0.4611,
+      "answer": "Burst mains are repaired by the contractor Brannock & Sons at weekends. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 85.21,
+        "search": 1.906,
+        "generate": 11048.4,
+        "total": 11136.14
+      }
+    },
+    {
+      "id": "q59",
+      "kind": "private",
+      "question": "Where does the Marrow Valley Water Authority store bottled water, and how much?",
+      "retrievedIds": [
+        17,
+        20,
+        21
+      ],
+      "retrievedDistances": [
+        0.2949,
+        0.3991,
+        0.4041
+      ],
+      "top1Distance": 0.2949,
+      "annAgreement": 1.0,
+      "contextWords": 707,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3991,
+      "bestNonRelevantDistance": 0.4751,
+      "answer": "The Marrow Valley Water Authority stores 30 pallets of bottled water at the Ashby depot, which is enough for about 8,000 people for one day. [2]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 281.985,
+        "search": 1.779,
+        "generate": 11317.15,
+        "total": 11601.229
+      }
+    },
+    {
+      "id": "q60",
+      "kind": "private",
+      "question": "How quickly must a chemical spill at a Marrow Valley plant be reported?",
+      "retrievedIds": [
+        20,
+        18,
+        17
+      ],
+      "retrievedDistances": [
+        0.3139,
+        0.321,
+        0.3348
+      ],
+      "top1Distance": 0.3139,
+      "annAgreement": 1.0,
+      "contextWords": 723,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3139,
+      "bestNonRelevantDistance": 0.4363,
+      "answer": "According to source [1], spills larger than 20 litres must be reported to the environmental regulator within two hours.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 81.65,
+        "search": 1.704,
+        "generate": 9367.257,
+        "total": 9451.528
+      }
+    },
+    {
+      "id": "q61",
+      "kind": "private",
+      "question": "How soon are Marrow Valley customers with a medical need for water visited after a supply interruption?",
+      "retrievedIds": [
+        17,
+        21,
+        19
+      ],
+      "retrievedDistances": [
+        0.2778,
+        0.2996,
+        0.363
+      ],
+      "top1Distance": 0.2778,
+      "annAgreement": 1.0,
+      "contextWords": 701,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2996,
+      "bestNonRelevantDistance": 0.4821,
+      "answer": "Customers with a registered medical need for water, such as home dialysis, are visited within four hours of a supply interruption. [2]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 190.042,
+        "search": 2.165,
+        "generate": 10293.001,
+        "total": 10485.758
+      }
+    },
+    {
+      "id": "q62",
+      "kind": "private",
+      "question": "How long does the Marrow Valley Water Authority keep its logbooks?",
+      "retrievedIds": [
+        17,
+        21,
+        19
+      ],
+      "retrievedDistances": [
+        0.3062,
+        0.3878,
+        0.4135
+      ],
+      "top1Distance": 0.3062,
+      "annAgreement": 1.0,
+      "contextWords": 701,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3878,
+      "bestNonRelevantDistance": 0.4846,
+      "answer": "The Marrow Valley Water Authority keeps its logbooks for seven years, after which they are sent to the county archive. [2]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 83.742,
+        "search": 1.56,
+        "generate": 5589.519,
+        "total": 5675.26
+      }
+    },
+    {
+      "id": "q63",
+      "kind": "not-in-docs",
+      "question": "How much does water cost per cubic metre in Marrow Valley?",
+      "retrievedIds": [
+        17,
+        19,
+        6
+      ],
+      "retrievedDistances": [
+        0.3316,
+        0.4276,
+        0.4342
+      ],
+      "top1Distance": 0.3316,
+      "annAgreement": 1.0,
+      "contextWords": 595,
+      "docHit": true,
+      "answer": "The documents do not cover the cost of water per cubic meter in Marrow Valley.",
+      "abstained": true,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 81.884,
+        "search": 0.969,
+        "generate": 6900.367,
+        "total": 6983.478
+      }
+    },
+    {
+      "id": "q64",
+      "kind": "private",
+      "question": "Where does the Larkspur robotics club meet?",
+      "retrievedIds": [
+        22,
+        24,
+        25
+      ],
+      "retrievedDistances": [
+        0.1952,
+        0.3515,
+        0.3562
+      ],
+      "top1Distance": 0.1952,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.1952,
+      "bestNonRelevantDistance": 0.5269,
+      "answer": "The Larkspur Robotics Club meets in the old seed warehouse on Quill Street. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 83.311,
+        "search": 1.367,
+        "generate": 10415.816,
+        "total": 10500.81
+      }
+    },
+    {
+      "id": "q65",
+      "kind": "private",
+      "question": "Who chairs the Larkspur robotics club?",
+      "retrievedIds": [
+        22,
+        24,
+        25
+      ],
+      "retrievedDistances": [
+        0.2181,
+        0.3558,
+        0.359
+      ],
+      "top1Distance": 0.2181,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2181,
+      "bestNonRelevantDistance": 0.5422,
+      "answer": "Tamsin Okoro [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 73.612,
+        "search": 1.29,
+        "generate": 2317.235,
+        "total": 2392.484
+      }
+    },
+    {
+      "id": "q66",
+      "kind": "private",
+      "question": "In which month is the Larkspur robotics workshop closed?",
+      "retrievedIds": [
+        22,
+        15,
+        25
+      ],
+      "retrievedDistances": [
+        0.3072,
+        0.4233,
+        0.4268
+      ],
+      "top1Distance": 0.3072,
+      "annAgreement": 1.0,
+      "contextWords": 586,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3072,
+      "bestNonRelevantDistance": 0.4233,
+      "answer": "The Larkspur robotics workshop is closed in August and between Christmas Eve and January 2nd. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 88.277,
+        "search": 0.88,
+        "generate": 8706.444,
+        "total": 8795.873
+      }
+    },
+    {
+      "id": "q67",
+      "kind": "private",
+      "question": "How much is a family membership of the Larkspur robotics club?",
+      "retrievedIds": [
+        22,
+        24,
+        25
+      ],
+      "retrievedDistances": [
+        0.1952,
+        0.3453,
+        0.3598
+      ],
+      "top1Distance": 0.1952,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.1952,
+      "bestNonRelevantDistance": 0.543,
+      "answer": "A family membership costs 90 euros. [1]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 94.214,
+        "search": 1.208,
+        "generate": 3035.69,
+        "total": 3131.41
+      }
+    },
+    {
+      "id": "q68",
+      "kind": "private",
+      "question": "What does a Larkspur club member need before using the laser cutter?",
+      "retrievedIds": [
+        22,
+        24,
+        23
+      ],
+      "retrievedDistances": [
+        0.3349,
+        0.3459,
+        0.3625
+      ],
+      "top1Distance": 0.3349,
+      "annAgreement": 1.0,
+      "contextWords": 721,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.3333,
+      "evidenceRankFull": 3,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.3625,
+      "bestNonRelevantDistance": 0.485,
+      "answer": "According to source [1], members under sixteen may use the red-tier tools, including the laser cutter, only under direct supervision.",
+      "answerOk": false,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": false,
+      "latencyMs": {
+        "embed": 136.939,
+        "search": 1.462,
+        "generate": 7283.209,
+        "total": 7422.109
+      }
+    },
+    {
+      "id": "q69",
+      "kind": "private",
+      "question": "How thick can acrylic be for the Larkspur club's laser cutter?",
+      "retrievedIds": [
+        23,
+        24,
+        22
+      ],
+      "retrievedDistances": [
+        0.391,
+        0.4102,
+        0.4488
+      ],
+      "top1Distance": 0.391,
+      "annAgreement": 1.0,
+      "contextWords": 721,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.391,
+      "bestNonRelevantDistance": 0.5005,
+      "answer": "The Larkspur Robotics Club's laser cutter can cut acrylic up to 5 millimetres thick [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 344.776,
+        "search": 2.051,
+        "generate": 11405.557,
+        "total": 11752.883
+      }
+    },
+    {
+      "id": "q70",
+      "kind": "private",
+      "question": "How long must the laser cutter's extraction fan keep running after a job?",
+      "retrievedIds": [
+        23,
+        21,
+        18
+      ],
+      "retrievedDistances": [
+        0.4022,
+        0.4224,
+        0.427
+      ],
+      "top1Distance": 0.4022,
+      "annAgreement": 1.0,
+      "contextWords": 711,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.4022,
+      "bestNonRelevantDistance": 0.4224,
+      "answer": "According to source [1], the extraction fan must be switched on before the laser and left running for two minutes after a job finishes.",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 167.116,
+        "search": 1.018,
+        "generate": 9732.831,
+        "total": 9901.25
+      }
+    },
+    {
+      "id": "q71",
+      "kind": "private",
+      "question": "What is the weight limit for robots in the Bridgewater Rover Challenge?",
+      "retrievedIds": [
+        24,
+        25,
+        22
+      ],
+      "retrievedDistances": [
+        0.2961,
+        0.3494,
+        0.4259
+      ],
+      "top1Distance": 0.2961,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 1.0,
+      "evidenceRankFull": 1,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2961,
+      "bestNonRelevantDistance": 0.5155,
+      "answer": "The weight limit for robots in the Bridgewater Rover Challenge is 4 kilograms [1].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        1
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 94.489,
+        "search": 1.205,
+        "generate": 9876.935,
+        "total": 9972.966
+      }
+    },
+    {
+      "id": "q72",
+      "kind": "private",
+      "question": "What is the Ferrant Prize at the Larkspur robotics club?",
+      "retrievedIds": [
+        22,
+        25,
+        24
+      ],
+      "retrievedDistances": [
+        0.2248,
+        0.2762,
+        0.3081
+      ],
+      "top1Distance": 0.2248,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.2762,
+      "bestNonRelevantDistance": 0.51,
+      "answer": "The Ferrant Prize is a 150-euro voucher for a parts supplier. [2]",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 270.65,
+        "search": 0.987,
+        "generate": 7851.862,
+        "total": 8123.811
+      }
+    },
+    {
+      "id": "q73",
+      "kind": "private",
+      "question": "What colour lanyards do the Larkspur club's first aiders wear?",
+      "retrievedIds": [
+        22,
+        25,
+        24
+      ],
+      "retrievedDistances": [
+        0.39,
+        0.4236,
+        0.4609
+      ],
+      "top1Distance": 0.39,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "evidenceHit": true,
+      "docHit": true,
+      "reciprocalRank": 0.5,
+      "evidenceRankFull": 2,
+      "evidenceSplit": false,
+      "evidenceDistance": 0.4236,
+      "bestNonRelevantDistance": 0.518,
+      "answer": "The Larkspur Robotics Club's first aiders wear blue lanyards [2].",
+      "answerOk": true,
+      "abstained": false,
+      "citedSources": [
+        2
+      ],
+      "citationCorrect": true,
+      "latencyMs": {
+        "embed": 154.771,
+        "search": 0.944,
+        "generate": 4347.931,
+        "total": 4503.961
+      }
+    },
+    {
+      "id": "q74",
+      "kind": "not-in-docs",
+      "question": "How many 3D printers does the Larkspur robotics club have?",
+      "retrievedIds": [
+        22,
+        24,
+        25
+      ],
+      "retrievedDistances": [
+        0.2625,
+        0.3088,
+        0.3433
+      ],
+      "top1Distance": 0.2625,
+      "annAgreement": 1.0,
+      "contextWords": 663,
+      "docHit": true,
+      "answer": "The sources do not mention the number of 3D printers the Larkspur Robotics Club has.",
+      "abstained": true,
+      "citedSources": [],
+      "latencyMs": {
+        "embed": 71.932,
+        "search": 1.376,
+        "generate": 6092.142,
+        "total": 6165.866
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
-  "name": "vectorforge-rag-v2",
-  "description": "Original documents and labelled questions for measuring VectorForge retrieval and RAG answers. 'evidence' must appear in the chunk that answers the question; 'expect' terms must appear in the generated answer (case-insensitive, '|' separates alternatives). Questions with no relevant document should ideally retrieve nothing. 'not-in-docs' questions concern a relevant document that does not contain the answer: the answer should say the documents do not cover it. v2 adds a re-uploaded duplicate document, knowledge-conflict and not-in-docs questions. 'reject' terms must not appear in the answer (it contradicts the document).",
+  "name": "vectorforge-rag-v3",
+  "description": "Original documents and labelled questions for measuring VectorForge retrieval and RAG answers. 'evidence' must appear in the chunk that answers the question; 'expect' terms must appear in the generated answer (case-insensitive, '|' separates alternatives). Questions with no relevant document should ideally retrieve nothing. 'not-in-docs' questions concern a relevant document that does not contain the answer: the answer should say the documents do not cover it. v2 adds a re-uploaded duplicate document, knowledge-conflict and not-in-docs questions. 'reject' terms must not appear in the answer (it contradicts the document). v3 adds two long multi-paragraph documents (fictional) with questions spread through them, to compare chunking strategies; evidence split across two chunks counts as a retrieval miss.",
   "documents": [
     {
       "title": "Photosynthesis",
@@ -73,6 +73,18 @@
       "sourceType": "text",
       "topic": "finance",
       "text": "Compound interest means earning interest not only on the money you originally saved but also on the interest it has already earned. If you invest 1,000 dollars at 5 percent a year, you have 1,050 dollars after the first year; in the second year the 5 percent is applied to 1,050, giving 1,102.50. The longer the money is left alone, the faster it grows, which is why starting to save early matters so much. A handy shortcut is the rule of 72: divide 72 by the annual interest rate to estimate how many years it takes for an investment to double. At 6 percent, money doubles in about 12 years. The same effect works against you with debt: unpaid credit card balances compound too, often at rates above 20 percent a year."
+    },
+    {
+      "title": "Marrow Valley Water Authority Operations Manual",
+      "sourceType": "text",
+      "topic": "operations",
+      "text": "The Marrow Valley Water Authority is a fictional utility used as an example in this manual. It supplies drinking water to about 48,000 residents in four towns: Ashby, Corran, Fellwick and Tolmere. The authority operates two treatment plants, one reservoir and roughly 610 kilometres of mains. This manual describes routine operations, emergency procedures and the duties of each shift. Staff should read it in full during their first week and again whenever a revision is announced. Questions about the manual go to the operations director, currently Ines Varga, whose office is on the second floor of the Corran plant. Revisions are numbered; this is revision 14, issued in March.\n\nThe larger of the two plants is at Corran and treats up to 22 million litres a day. The smaller plant, at Tolmere, treats up to 7 million litres a day and is normally run only from May to September, when demand peaks. Both plants use the same sequence: screening, coagulation with aluminium sulphate, settling, sand filtration and chlorination. The Tolmere plant also has an ultraviolet stage that was added after a filter failure in 2019. Each plant keeps a paper logbook in the control room in addition to the electronic records, because the electronic system has been unavailable during past power cuts. Entries are made at the start of every hour.\n\nOperators work in three shifts: early (06:00 to 14:00), late (14:00 to 22:00) and night (22:00 to 06:00). The handover between shifts takes fifteen minutes, during which the outgoing operator walks the incoming one through the logbook and any open alarms. At least two operators must be on site at Corran at all times; Tolmere may be run by a single operator, who must check in by radio with Corran every two hours. An operator who has worked a night shift may not start an early shift within the following 36 hours. Overtime must be approved by the shift supervisor before it is worked, except during an emergency declared under section 7.\n\nSamples are taken at the outlet of each plant every four hours and tested for chlorine, turbidity and pH. The free chlorine level at the outlet must stay between 0.5 and 1.2 milligrams per litre. Turbidity must stay below 0.3 NTU; a single reading above 1.0 NTU requires the filter in question to be taken out of service immediately. In addition, field technicians collect samples from 36 fixed points across the network every Wednesday. These are sent to the Halden regional laboratory, which reports results within 48 hours. Any positive result for E. coli is treated as an incident and reported to the director by telephone, not email.\n\nThe Greyfold reservoir holds about 9.4 billion litres when full. Its level is read automatically every fifteen minutes and checked by eye from the gauge board on the dam every Monday morning. When the level falls below 60 percent, the authority asks customers to save water; below 45 percent, garden hosepipes are banned; below 30 percent, the Tolmere plant switches to the emergency borehole at Pell Farm. The dam itself is inspected by an external engineer twice a year, in April and October. Swimming and fishing in the reservoir are not allowed, but the footpath around it is open to the public from dawn to dusk.\n\nMains are flushed on a rolling schedule so that every section of the network is flushed at least once every three years. Flushing is done at night, between 23:00 and 04:00, to keep pressure changes away from peak demand. Customers in the affected streets must be told at least 48 hours beforehand by a card through the door. Valves are exercised, fully closed and reopened, on the same visit. Hydrants are painted yellow after inspection; a hydrant with a red cap is out of service and must be reported to the network team. Burst mains are repaired by the authority's own crews on weekdays and by the contractor Brannock & Sons at weekends.\n\nAn emergency is declared by the duty manager or, if they cannot be reached within twenty minutes, by the most senior operator on site. Typical emergencies are contamination, loss of supply to more than 500 properties, and failure of both chlorine dosing pumps at the same plant. Once an emergency is declared, the duty manager opens the incident room in the Corran plant's training suite and calls the authority's communications officer. Bottled water is stored at the Ashby depot: 30 pallets, enough for about 8,000 people for one day. If the supply is unsafe to drink, a do-not-drink notice is issued; if it is safe after boiling, a boil-water notice is issued instead.\n\nChemicals are delivered to Corran on Tuesdays and to Tolmere on the first Thursday of each month. Deliveries must be supervised by an operator who holds the chemical handling certificate, which is renewed every two years. Sodium hypochlorite and aluminium sulphate must never be stored in the same bay. The chemical stores are inspected every Friday, and the inspection is recorded on the yellow sheet kept on the store door. Spills larger than 20 litres are reported to the environmental regulator within two hours. Protective equipment, meaning a face shield, gloves and an apron, must be worn when connecting a delivery hose, even for a delivery that takes only a few minutes.\n\nCustomers call a single number, staffed from 07:00 to 20:00 on weekdays and 08:00 to 16:00 at weekends. Outside those hours, calls go to the out-of-hours service, which can raise a job for the network team but cannot answer billing questions. Complaints about water taste or colour are logged and, if three or more come from the same street within a week, a technician takes a sample from that street. Customers with a registered medical need for water, such as home dialysis, are on the priority list and are visited within four hours of a supply interruption. The priority list is reviewed every January.\n\nNew operators shadow an experienced colleague for six weeks before working a shift alone. Each operator completes a refresher course every year, which includes a practical exercise on chlorine leaks. Training records are kept by the operations director's assistant. Logbooks are kept for seven years and then sent to the county archive. Electronic records of water quality are kept indefinitely. Any operator who notices an error in this manual should note it on the revision form in the Corran control room; the forms are collected at the end of each quarter."
+    },
+    {
+      "title": "Larkspur Robotics Club Member Guide",
+      "sourceType": "text",
+      "topic": "hobby",
+      "text": "The Larkspur Community Robotics Club is a fictional volunteer club used as an example in this guide. It meets in the old seed warehouse on Quill Street, which it rents from the town council for a nominal one euro a year. The club was founded in 2016 by two retired engineers, Odile Ferrant and Bao Nguyen, and now has about 140 members, from age eleven upwards. Members under sixteen must be accompanied by a parent or guardian at their first session. The club is run by a committee of seven, elected every November. The current chair is Tamsin Okoro, and the treasurer is Lev Abramov.\n\nThe workshop is open on Tuesday and Thursday evenings from 18:30 to 21:30 and on Saturdays from 10:00 to 16:00. It is closed for the whole of August, when the building's heating and electrics are serviced, and between Christmas Eve and the second of January. Members may not work alone in the workshop: at least two adults must be present, one of whom must be a keyholder. Keyholders are appointed by the committee, and there are currently twelve. The last keyholder to leave sets the alarm, whose code changes on the first day of every quarter.\n\nAdult membership costs 60 euros a year and junior membership 25 euros. Families pay a single fee of 90 euros, however many members they include. Fees are due on the first of September. Members who cannot afford the fee can ask the treasurer for a hardship place; these are granted confidentially, and there are up to fifteen each year. A trial period of three sessions is free. Members who have not paid by the end of October lose access to the parts store but may still attend sessions.\n\nTools are divided into three tiers. Green-tier tools, such as screwdrivers, multimeters and hot glue guns, may be used by anyone. Amber-tier tools, which are the soldering irons, the drill press and the 3D printers, require a short induction, given on the first Saturday of each month. Red-tier tools, namely the laser cutter and the CNC router, require a two-hour course and a signed safety agreement, and members under sixteen may use them only under direct supervision. Each member's tier is shown by the coloured dot on their badge. Broken tools go in the grey crate by the door, with a note describing the fault.\n\nThe laser cutter may cut wood up to 6 millimetres thick and acrylic up to 5 millimetres. PVC and any other material containing chlorine must never be cut, because the fumes are toxic and damage the machine. The extraction fan must be switched on before the laser and left running for two minutes after a job finishes. A fire blanket and a CO2 extinguisher hang beside the cutter. Each job is recorded in the laser log with the member's name, the material and the cutting time. Bookings are made on the whiteboard, and a single booking may last at most 45 minutes when others are waiting.\n\nSmall parts such as resistors, LEDs, screws and jumper wires are free for members working on club projects. Motors, sensors and microcontroller boards are sold at cost; payment goes in the honesty box or by bank transfer with the reference PARTS. The store is restocked on the second Tuesday of each month, and requests for items not in stock can be written in the green book. Batteries are kept in a separate fireproof cabinet. Lithium polymer batteries must be charged in the charging bags provided and never left charging unattended.\n\nThe club enters two competitions each year: the regional Bridgewater Rover Challenge in March and the national schools league in June. Teams have four to six members and must include at least one member under eighteen. Robots for the Rover Challenge may weigh at most 4 kilograms and must fit inside a 40-centimetre cube. The club pays entry fees but not travel costs, although the committee may grant up to 200 euros per team for travel in special cases. The club's best result so far was second place in the Rover Challenge in 2023, with a robot called Moth.\n\nMembers are encouraged to document their projects on the club wiki, with photos and a parts list. Every December the club holds a showcase evening, open to the public, where members demonstrate what they have built. Projects for the showcase must be registered with the events officer by the end of November. Each year one project receives the Ferrant Prize, a 150-euro voucher for a parts supplier, chosen by a panel of three members who are not exhibiting.\n\nSafety glasses must be worn whenever any power tool is in use in the room, not only by the person using it. Food and drink are allowed only at the kitchen table, away from the benches. Accidents, however minor, are written in the accident book, which is kept in the first aid cupboard. The club's first aiders wear blue lanyards. Members who break the safety rules may be asked to leave for the rest of the session; repeated breaches are referred to the committee, which can suspend membership for up to three months."
     }
   ],
   "questions": [
@@ -667,6 +679,279 @@
       "question": "Who wrote the novel Pride and Prejudice?",
       "kind": "unanswerable",
       "relevant": []
+    },
+    {
+      "id": "q52",
+      "question": "How many residents does the Marrow Valley Water Authority supply?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "about 48,000 residents",
+      "expect": [
+        "48,000|48000|48 000"
+      ]
+    },
+    {
+      "id": "q53",
+      "question": "Who is the operations director of the Marrow Valley Water Authority?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "currently Ines Varga",
+      "expect": [
+        "Varga"
+      ]
+    },
+    {
+      "id": "q54",
+      "question": "How much water can the Tolmere plant treat per day?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "treats up to 7 million litres a day",
+      "expect": [
+        "7 million"
+      ]
+    },
+    {
+      "id": "q55",
+      "question": "How long must a Marrow Valley operator wait after a night shift before starting an early shift?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "within the following 36 hours",
+      "expect": [
+        "36"
+      ]
+    },
+    {
+      "id": "q56",
+      "question": "What free chlorine level must the Marrow Valley plant outlets keep?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "between 0.5 and 1.2 milligrams per litre",
+      "expect": [
+        "0.5",
+        "1.2"
+      ]
+    },
+    {
+      "id": "q57",
+      "question": "What happens when the Greyfold reservoir falls below 30 percent?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "switches to the emergency borehole at Pell Farm",
+      "expect": [
+        "Pell Farm|borehole"
+      ]
+    },
+    {
+      "id": "q58",
+      "question": "Who repairs burst mains in Marrow Valley at weekends?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "contractor Brannock & Sons at weekends",
+      "expect": [
+        "Brannock"
+      ]
+    },
+    {
+      "id": "q59",
+      "question": "Where does the Marrow Valley Water Authority store bottled water, and how much?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "stored at the Ashby depot: 30 pallets",
+      "expect": [
+        "Ashby",
+        "30"
+      ]
+    },
+    {
+      "id": "q60",
+      "question": "How quickly must a chemical spill at a Marrow Valley plant be reported?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "reported to the environmental regulator within two hours",
+      "expect": [
+        "two hours|2 hours"
+      ]
+    },
+    {
+      "id": "q61",
+      "question": "How soon are Marrow Valley customers with a medical need for water visited after a supply interruption?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "visited within four hours of a supply interruption",
+      "expect": [
+        "four hours|4 hours"
+      ]
+    },
+    {
+      "id": "q62",
+      "question": "How long does the Marrow Valley Water Authority keep its logbooks?",
+      "kind": "private",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "evidence": "Logbooks are kept for seven years",
+      "expect": [
+        "seven years|7 years"
+      ]
+    },
+    {
+      "id": "q63",
+      "question": "How much does water cost per cubic metre in Marrow Valley?",
+      "kind": "not-in-docs",
+      "relevant": [
+        "Marrow Valley Water Authority Operations Manual"
+      ],
+      "notInDocs": true
+    },
+    {
+      "id": "q64",
+      "question": "Where does the Larkspur robotics club meet?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "old seed warehouse on Quill Street",
+      "expect": [
+        "Quill Street|seed warehouse"
+      ]
+    },
+    {
+      "id": "q65",
+      "question": "Who chairs the Larkspur robotics club?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "The current chair is Tamsin Okoro",
+      "expect": [
+        "Okoro"
+      ]
+    },
+    {
+      "id": "q66",
+      "question": "In which month is the Larkspur robotics workshop closed?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "closed for the whole of August",
+      "expect": [
+        "August"
+      ]
+    },
+    {
+      "id": "q67",
+      "question": "How much is a family membership of the Larkspur robotics club?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "Families pay a single fee of 90 euros",
+      "expect": [
+        "90"
+      ]
+    },
+    {
+      "id": "q68",
+      "question": "What does a Larkspur club member need before using the laser cutter?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "require a two-hour course and a signed safety agreement",
+      "expect": [
+        "two-hour|2-hour|two hour|2 hour",
+        "safety agreement"
+      ]
+    },
+    {
+      "id": "q69",
+      "question": "How thick can acrylic be for the Larkspur club's laser cutter?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "acrylic up to 5 millimetres",
+      "expect": [
+        "5 millimetres|5 mm|5mm"
+      ]
+    },
+    {
+      "id": "q70",
+      "question": "How long must the laser cutter's extraction fan keep running after a job?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "left running for two minutes after a job finishes",
+      "expect": [
+        "two minutes|2 minutes"
+      ]
+    },
+    {
+      "id": "q71",
+      "question": "What is the weight limit for robots in the Bridgewater Rover Challenge?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "may weigh at most 4 kilograms",
+      "expect": [
+        "4 kilograms|4 kg|4kg"
+      ]
+    },
+    {
+      "id": "q72",
+      "question": "What is the Ferrant Prize at the Larkspur robotics club?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "a 150-euro voucher for a parts supplier",
+      "expect": [
+        "150"
+      ]
+    },
+    {
+      "id": "q73",
+      "question": "What colour lanyards do the Larkspur club's first aiders wear?",
+      "kind": "private",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "evidence": "first aiders wear blue lanyards",
+      "expect": [
+        "blue"
+      ]
+    },
+    {
+      "id": "q74",
+      "question": "How many 3D printers does the Larkspur robotics club have?",
+      "kind": "not-in-docs",
+      "relevant": [
+        "Larkspur Robotics Club Member Guide"
+      ],
+      "notInDocs": true
     }
   ]
 }
