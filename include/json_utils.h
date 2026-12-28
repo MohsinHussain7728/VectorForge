@@ -48,6 +48,7 @@ FieldStatus getString(const Json& obj, const char* key, std::string& out);      
 FieldStatus getInt(const Json& obj, const char* key, int& out);                  // JSON integer in int range
 FieldStatus getFloatArray(const Json& obj, const char* key, std::vector<float>& out);  // array of finite numbers
 FieldStatus getIntArray(const Json& obj, const char* key, std::vector<int>& out);      // array of integers in int range
+FieldStatus getNumber(const Json& obj, const char* key, double& out);                  // finite JSON number (int or float)
 
 // Query-string parsers: strict, whole input must be valid.
 bool parseIntStrict(const std::string& s, int& out);                      // base-10 int, no '+' or spaces

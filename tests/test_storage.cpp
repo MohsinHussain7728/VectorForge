@@ -382,6 +382,82 @@ TEST(documentdb_empty_search_returns_nothing) {
     CHECK(d.search({1, 0}, 3).empty());
 }
 
+// ── Metadata filters (Sprint 5) ─────────────────────────────────────
+
+// Inserts a one-chunk document and returns its docId.
+static int addDoc(DocumentDB& d, const std::string& title, const std::string& type, std::vector<float> emb) {
+    std::vector<int> ids;
+    CHECK(d.insertBatch({{title, title + " text", std::move(emb)}}, ids, {title, type, ""}));
+    return ids.empty() ? -1 : ids[0];
+}
+
+TEST(documentdb_filtered_search_finds_low_ranked_document) {
+    DocumentDB d;
+    for (int i = 0; i < 20; i++)   // 20 chunks closer to the query than the target: HNSW path
+        addDoc(d, "near" + std::to_string(i), "text", {1.0f, 0.01f * i});
+    int target = addDoc(d, "target", "pdf", {1.0f, 0.6f});
+    std::vector<float> q = {1.0f, 0.0f};
+
+    for (const auto& [dist, item] : d.search(q, 3, 0.7f))
+        CHECK(item.docId != target);                   // not in the unfiltered top 3
+
+    SearchFilter f;
+    f.docIds = {target};
+    auto hits = d.search(q, 3, 0.7f, f);
+    CHECK_EQ(hits.size(), 1u);
+    CHECK_EQ(hits[0].second.docTitle, std::string("target"));
+    CHECK(d.search(q, 3, 0.1f, f).empty());            // maxDistance still applies
+
+    SearchFilter pdf;
+    pdf.sourceTypes = {"pdf"};
+    CHECK_EQ(d.search(q, 5, 0.7f, pdf).size(), 1u);
+
+    SearchFilter both;                                 // both lists must match
+    both.docIds = {target};
+    both.sourceTypes = {"text"};
+    CHECK(d.search(q, 5, 0.7f, both).empty());
+}
+
+TEST(documentdb_filtered_search_ranks_nearest_first) {
+    DocumentDB d;
+    int a = addDoc(d, "a", "md", {1.0f, 0.3f});
+    int b = addDoc(d, "b", "md", {1.0f, 0.0f});
+    addDoc(d, "c", "text", {1.0f, 0.1f});
+    SearchFilter md;
+    md.sourceTypes = {"md"};
+    auto hits = d.search({1.0f, 0.0f}, 5, 2.0f, md);
+    CHECK_EQ(hits.size(), 2u);
+    CHECK_EQ(hits[0].second.docId, b);
+    CHECK_EQ(hits[1].second.docId, a);
+    CHECK(hits[0].first <= hits[1].first);
+    CHECK_EQ(d.search({1.0f, 0.0f}, 1, 2.0f, md).size(), 1u);   // k still limits
+    CHECK(d.search({1.0f, 0.0f}, 0, 2.0f, md).empty());
+    CHECK(d.search({1.0f, 0.0f, 0.0f}, 5, 2.0f, md).empty());    // wrong dimension
+}
+
+TEST(documentdb_has_document_and_filter_after_restore) {
+    TempDb t;
+    int pdfDoc;
+    {
+        DocumentDB d(&t.storage);
+        addDoc(d, "notes", "text", {1, 0});
+        pdfDoc = addDoc(d, "manual", "pdf", {0, 1});
+        CHECK(d.hasDocument(pdfDoc));
+        CHECK(!d.hasDocument(999));
+    }
+    t.reopen();
+    DocumentDB d(&t.storage);
+    d.loadFromStorage();
+    CHECK(d.hasDocument(pdfDoc));
+    SearchFilter f;
+    f.sourceTypes = {"pdf"};
+    auto hits = d.search({1, 0}, 3, 2.0f, f);
+    CHECK_EQ(hits.size(), 1u);
+    CHECK_EQ(hits[0].second.docId, pdfDoc);
+    CHECK(d.remove(hits[0].second.id));
+    CHECK(!d.hasDocument(pdfDoc));
+}
+
 // ── Transactions and id safety (Task 5) ─────────────────────────────
 
 // Runs a single-value query through a second connection.

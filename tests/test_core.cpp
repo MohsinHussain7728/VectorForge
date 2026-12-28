@@ -4,6 +4,7 @@
 
 #include "bruteforce.h"
 #include "chunker.h"
+#include "rag.h"
 #include "distance_utils.h"
 #include "hnsw.h"
 #include "json_utils.h"
@@ -71,6 +72,100 @@ TEST(chunker_long_text_overlaps_and_covers_all_words) {
 TEST(chunker_exact_boundary_is_one_chunk) {
     CHECK_EQ(chunkText(words(250), 250, 30).size(), 1u);
     CHECK_EQ(chunkText(words(251), 250, 30).size(), 2u);
+}
+
+// ── sentence and paragraph chunking (Sprint 5) ──────────────────────
+
+// "Item <i> has five words." sentences (5 words each).
+static std::string sentences(int n, int start = 0) {
+    std::string s;
+    for (int i = start; i < start + n; i++) s += (i > start ? " Item " : "Item ") + std::to_string(i) + " has five words.";
+    return s;
+}
+
+TEST(chunker_strategy_names) {
+    ChunkStrategy s = ChunkStrategy::Words;
+    CHECK(parseChunkStrategy("sentences", s) && s == ChunkStrategy::Sentences);
+    CHECK(parseChunkStrategy("paragraphs", s) && s == ChunkStrategy::Paragraphs);
+    CHECK(parseChunkStrategy("words", s) && s == ChunkStrategy::Words);
+    CHECK(!parseChunkStrategy("Sentences", s));
+    CHECK(!parseChunkStrategy("", s));
+    CHECK_EQ(std::string(chunkStrategyName(ChunkStrategy::Paragraphs)), std::string("paragraphs"));
+}
+
+TEST(chunker_split_sentences) {
+    std::vector<bool> para;
+    auto s = splitSentences("Levels of 0.5 to 1.2 mg are fine. E. coli is urgent! Is it \"safe\"? Yes.\n\n"
+                            "New  paragraph\there (see below.) Next one\nends without a period", &para);
+    CHECK_EQ(s.size(), 6u);
+    CHECK_EQ(s[0], std::string("Levels of 0.5 to 1.2 mg are fine."));   // decimals do not end sentences
+    CHECK_EQ(s[1], std::string("E. coli is urgent!"));                  // nor ". " before lower case
+    CHECK_EQ(s[2], std::string("Is it \"safe\"?"));
+    CHECK_EQ(s[3], std::string("Yes."));
+    CHECK_EQ(s[4], std::string("New paragraph here (see below.)"));     // closing bracket kept, space collapsed
+    CHECK_EQ(s[5], std::string("Next one ends without a period"));
+    CHECK((para == std::vector<bool>{true, false, false, false, true, false}));
+    CHECK(splitSentences("  \n ").empty());
+}
+
+TEST(chunker_sentences_keep_sentences_whole) {
+    ChunkConfig c{22, 6, ChunkStrategy::Sentences};
+    auto ch = chunkText(sentences(10), c);   // 50 words; 4 sentences (20 words) fit a chunk
+    CHECK_EQ(ch.size(), 3u);
+    CHECK_EQ(ch[0], sentences(4, 0));
+    CHECK_EQ(ch[1], sentences(4, 3));        // the last sentence (5 words <= overlap 6) is repeated
+    CHECK_EQ(ch[2], sentences(4, 6));
+    for (int i = 0; i < 10; i++) {           // every sentence is whole in some chunk
+        bool found = false;
+        for (const auto& x : ch) found = found || x.find(sentences(1, i)) != std::string::npos;
+        CHECK(found);
+    }
+    CHECK_EQ(chunkText(sentences(10), ChunkConfig{22, 0, ChunkStrategy::Sentences}).size(), 3u);
+    CHECK_EQ(chunkText(sentences(10), ChunkConfig{22, 0, ChunkStrategy::Sentences})[1], sentences(4, 4));
+}
+
+TEST(chunker_sentences_never_exceed_the_size) {
+    std::string longSentence = "Start " + words(48) + ".";        // 49 words, one sentence
+    std::string text = sentences(2) + " " + longSentence + " " + sentences(2, 2);
+    ChunkConfig c{20, 4, ChunkStrategy::Sentences};
+    auto ch = chunkText(text, c);
+    for (const auto& x : ch) {
+        std::istringstream ss(x);
+        std::string w;
+        int n = 0;
+        while (ss >> w) n++;
+        CHECK(n <= 20);
+    }
+    CHECK_EQ(ch.front(), sentences(2));
+    CHECK_EQ(ch.back(), sentences(2, 2));
+    CHECK(ch.size() >= 5u);                  // the long sentence became word windows
+}
+
+TEST(chunker_paragraphs_break_at_paragraphs) {
+    // Paragraphs of 15, 10 and 5 words; chunks of up to 25.
+    std::string text = sentences(3, 0) + "\n\n" + sentences(2, 3) + "\n\n" + sentences(1, 5);
+    ChunkConfig sentencesCfg{25, 0, ChunkStrategy::Sentences};
+    ChunkConfig paragraphsCfg{25, 0, ChunkStrategy::Paragraphs};
+    auto s = chunkText(text, sentencesCfg);  // packs 5 sentences, ignoring the breaks
+    CHECK_EQ(s.size(), 2u);
+    CHECK_EQ(s[0], sentences(3, 0) + "\n\n" + sentences(2, 3));   // paragraph break kept inside a chunk
+    CHECK_EQ(s[1], sentences(1, 5));
+    auto p = chunkText(text, paragraphsCfg);
+    CHECK_EQ(p.size(), 2u);
+    CHECK_EQ(p[0], sentences(3, 0));         // 15 of 25 words: at least half full, so the break ends it
+    CHECK_EQ(p[1], sentences(2, 3) + "\n\n" + sentences(1, 5));   // 10 words: under half, the break does not
+}
+
+TEST(chunker_strategies_short_and_empty_text) {
+    for (auto st : {ChunkStrategy::Words, ChunkStrategy::Sentences, ChunkStrategy::Paragraphs}) {
+        ChunkConfig c{250, 30, st};
+        CHECK(chunkText("", c).empty());
+        CHECK(chunkText(" \n\n ", c).empty());
+        auto one = chunkText("Short  text.\n\nTwo paragraphs.", c);
+        CHECK_EQ(one.size(), 1u);
+        CHECK_EQ(one[0], std::string("Short  text.\n\nTwo paragraphs."));   // unchanged
+    }
+    CHECK((chunkText(words(600), ChunkConfig{250, 30, ChunkStrategy::Words}) == chunkText(words(600), 250, 30)));
 }
 
 // ── JSON helpers (nlohmann-based) ───────────────────────────────────
@@ -407,9 +502,20 @@ TEST(chunk_config_validation) {
 TEST(chunk_config_from_env) {
     setEnv("VF_CHUNK_WORDS", "");
     setEnv("VF_CHUNK_OVERLAP", "");
+    setEnv("VF_CHUNK_STRATEGY", "");
     ChunkConfig d = chunkConfigFromEnv();
-    CHECK_EQ(d.words, 250);
-    CHECK_EQ(d.overlap, 30);
+    CHECK_EQ(d.words, 100);
+    CHECK_EQ(d.overlap, 15);
+    CHECK(d.strategy == ChunkStrategy::Sentences);
+
+    setEnv("VF_CHUNK_STRATEGY", "paragraphs");
+    CHECK(chunkConfigFromEnv().strategy == ChunkStrategy::Paragraphs);
+    setEnv("VF_CHUNK_STRATEGY", "chapters");
+    ChunkConfig bad;
+    std::string slog = captureLog([&] { bad = chunkConfigFromEnv(); });
+    CHECK(bad.strategy == ChunkConfig().strategy);
+    CHECK(slog.find("VF_CHUNK_STRATEGY") != std::string::npos);
+    setEnv("VF_CHUNK_STRATEGY", "");
 
     setEnv("VF_CHUNK_WORDS", "120");
     setEnv("VF_CHUNK_OVERLAP", "20");
@@ -419,14 +525,75 @@ TEST(chunk_config_from_env) {
 
     setEnv("VF_CHUNK_OVERLAP", "100");   // more than half of 120: whole config rejected
     std::string log = captureLog([&] { c = chunkConfigFromEnv(); });
-    CHECK_EQ(c.words, 250);
+    CHECK_EQ(c.words, ChunkConfig().words);
     CHECK(log.find("ignored") != std::string::npos);
 
     setEnv("VF_CHUNK_WORDS", "lots");
     setEnv("VF_CHUNK_OVERLAP", "");
     log = captureLog([&] { c = chunkConfigFromEnv(); });
-    CHECK_EQ(c.words, 250);
+    CHECK_EQ(c.words, ChunkConfig().words);
     CHECK(log.find("not a number") != std::string::npos);
 
     setEnv("VF_CHUNK_WORDS", "");
+}
+
+// ── retrieval settings (Sprint 5) ───────────────────────────────────
+
+TEST(retrieval_config_validation) {
+    CHECK(validateRetrievalConfig({3, 0.7f}));
+    CHECK(validateRetrievalConfig({1, 0.0001f}));
+    CHECK(validateRetrievalConfig({kMaxTopK, 2.0f}));
+    std::string why;
+    CHECK(!validateRetrievalConfig({0, 0.7f}, &why));
+    CHECK(why.find("\"k\"") != std::string::npos);
+    CHECK(!validateRetrievalConfig({kMaxTopK + 1, 0.7f}));
+    CHECK(!validateRetrievalConfig({3, 0.0f}, &why));
+    CHECK(why.find("maxDistance") != std::string::npos);
+    CHECK(!validateRetrievalConfig({3, 2.0001f}));
+    CHECK(!validateRetrievalConfig({3, std::nanf("")}));
+    CHECK(validateRetrievalConfig({3, 0.5f, kMinContextWords}));
+    CHECK(validateRetrievalConfig({3, 0.5f, kMaxContextWords}));
+    CHECK(!validateRetrievalConfig({3, 0.5f, kMinContextWords - 1}, &why));
+    CHECK(why.find("maxContextWords") != std::string::npos);
+    CHECK(!validateRetrievalConfig({3, 0.5f, kMaxContextWords + 1}));
+}
+
+TEST(retrieval_config_from_env) {
+    setEnv("VF_RAG_TOP_K", "");
+    setEnv("VF_RAG_MAX_DISTANCE", "");
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "");
+    RetrievalConfig d = retrievalConfigFromEnv();
+    CHECK_EQ(d.k, 3);
+    CHECK_EQ(d.maxDistance, 0.5f);
+    CHECK_EQ(d.maxContextWords, 1500);
+
+    setEnv("VF_RAG_TOP_K", "5");
+    setEnv("VF_RAG_MAX_DISTANCE", "0.55");
+    RetrievalConfig c = retrievalConfigFromEnv();
+    CHECK_EQ(c.k, 5);
+    CHECK_EQ(c.maxDistance, 0.55f);
+    CHECK_EQ(c.maxContextWords, 1500);
+
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "800");
+    CHECK_EQ(retrievalConfigFromEnv().maxContextWords, 800);
+    for (const char* bad : {"50", "99999", "1.5e3x", "lots"}) {
+        setEnv("VF_RAG_MAX_CONTEXT_WORDS", bad);
+        std::string log = captureLog([&] { c = retrievalConfigFromEnv(); });
+        CHECK_EQ(c.maxContextWords, 1500);
+        CHECK_EQ(c.k, 3);                // any invalid value: all defaults
+        CHECK(log.find("ignored") != std::string::npos);
+    }
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "");
+
+    for (auto [k, dist] : {std::pair<const char*, const char*>{"0", "0.5"}, {"5", "abc"}, {"5", "3"}, {"x", "0.5"}}) {
+        setEnv("VF_RAG_TOP_K", k);
+        setEnv("VF_RAG_MAX_DISTANCE", dist);
+        std::string log = captureLog([&] { c = retrievalConfigFromEnv(); });
+        CHECK_EQ(c.k, 3);                // any invalid value: all defaults
+        CHECK_EQ(c.maxDistance, 0.5f);
+        CHECK(log.find("ignored") != std::string::npos);
+    }
+    setEnv("VF_RAG_TOP_K", "");
+    setEnv("VF_RAG_MAX_DISTANCE", "");
+    setEnv("VF_RAG_MAX_CONTEXT_WORDS", "");
 }

@@ -410,6 +410,9 @@ input[type=file]{
         <div class="sec">Ask a Question</div>
         <div style="display:flex;flex-direction:column;gap:8px">
           <textarea id="ragQuestion" rows="3" placeholder="What is dynamic programming?&#10;Explain the main idea of HNSW.&#10;How does the recipe differ from…"></textarea>
+          <select id="ragDoc" title="Answer from one document only">
+            <option value="">All documents</option>
+          </select>
           <div style="display:flex;gap:6px">
             <select id="ragK" style="width:auto;flex-shrink:0">
               <option value="2">Top 2</option>
@@ -418,7 +421,7 @@ input[type=file]{
             </select>
             <button class="btn-g" id="askBtn" onclick="askAI()" style="flex:1">🤖 ASK AI</button>
           </div>
-          <div style="font-size:10px;color:var(--muted)">Uses your inserted documents as context. Answers come from the local LLM.</div>
+          <div style="font-size:10px;color:var(--muted)">Uses your inserted documents as context. Pick a document to answer from it alone. Answers come from the local LLM.</div>
         </div>
       </div>
       <div>
@@ -470,6 +473,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('on'));
   document.getElementById('tab-' + name).classList.add('on');
   if (name === 'docs') loadDocList();
+  if (name === 'rag') loadRagDocs();
 }
 
 // ════════════════════════════════════════════════════════════
@@ -1088,10 +1092,42 @@ document.getElementById('ragQuestion').addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.ctrlKey)askAI();
 });
 
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// Fills the document picker from /doc/documents (every page), keeping the
+// current choice if that document still exists.
+async function loadRagDocs() {
+  const sel=document.getElementById('ragDoc'), keep=sel.value;
+  try {
+    const docs=[];
+    for (let offset=0;;offset+=1000) {
+      const r=await fetch(`${API}/doc/documents?offset=${offset}&limit=1000`);
+      if (!r.ok) return;
+      const d=await r.json();
+      docs.push(...d.documents);
+      if (d.documents.length===0 || docs.length>=d.total) break;
+    }
+    sel.length=1;   // keep "All documents"
+    for (const doc of docs) {
+      const o=document.createElement('option');
+      o.value=doc.docId;
+      o.textContent=`${doc.title} (${doc.sourceType})`;
+      sel.appendChild(o);
+    }
+    sel.value=docs.some(d=>String(d.docId)===keep)?keep:'';
+  } catch(e) { /* backend offline: keep the list as it is */ }
+}
+
 async function askAI() {
   const question=document.getElementById('ragQuestion').value.trim();
   if(!question)return;
   const k=parseInt(document.getElementById('ragK').value);
+  const docSel=document.getElementById('ragDoc');
+  const docId=docSel.value?parseInt(docSel.value):null;
+  const docName=docId?docSel.options[docSel.selectedIndex].textContent:'';
+  const filter=docId?{docIds:[docId]}:undefined;   // undefined: left out of the JSON
   const btn=document.getElementById('askBtn');
   btn.disabled=true; btn.textContent='Thinking…';
 
@@ -1112,7 +1148,7 @@ async function askAI() {
   // Update the scatter plot visualizer in the background using the real 768D DB
   fetch(API+'/doc/search', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({question, k})
+    body: JSON.stringify({question, k, filter})
   })
   .then(res=>res.json())
   .then(data => {
@@ -1150,9 +1186,10 @@ async function askAI() {
   try {
     const r=await fetch(API+'/doc/ask',{
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({question,k})
+      body:JSON.stringify({question,k,filter})
     });
     const d=await r.json();
+    if (r.status===404 && filter) loadRagDocs();   // the chosen document was deleted
     thinkDiv.remove();
 
     const aDiv=document.createElement('div'); aDiv.className='chat-a';
@@ -1164,7 +1201,9 @@ async function askAI() {
       aDiv.innerHTML=`<div class="chat-a-label">🤖 ${d.model||'llm'}</div>`+
         `<div class="chat-a-text" id="typeTarget"></div>`+
         `<div class="chat-ctx">`+
-          `<div class="chat-ctx-label">RETRIEVED CONTEXT (${d.contexts.length} chunks)</div>`+
+          (filter && d.contexts.length===0
+            ? `<div class="chat-ctx-label">NO PASSAGE IN ${escHtml(docName)} IS CLOSE ENOUGH TO THE QUESTION: ANSWERED FROM GENERAL KNOWLEDGE</div>`
+            : `<div class="chat-ctx-label">RETRIEVED CONTEXT (${d.contexts.length} chunks)${filter?' · FROM '+escHtml(docName):''}</div>`)+
           d.contexts.map((c,i)=>`<span class="ctx-chip" onclick="toggleCtx(${i})">#${i+1} ${c.title} · ${c.distance.toFixed(3)}</span>`+
             `<div class="ctx-expand" id="ctx-${i}">${c.text}</div>`).join('')+
         `</div>`;

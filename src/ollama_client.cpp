@@ -77,7 +77,14 @@ std::string OllamaClient::generate(const std::string& prompt, std::string* error
     httplib::Client cli(host, port);
     cli.set_connection_timeout(3, 0);
     cli.set_read_timeout(180, 0);   // LLMs can be slow
-    const std::string body = dumpJson(Json{{"model", genModel}, {"prompt", prompt}, {"stream", false}});
+    Json req{{"model", genModel}, {"prompt", prompt}, {"stream", false}};
+    if (genTemperature || genSeed) {
+        Json options = Json::object();
+        if (genTemperature) options["temperature"] = *genTemperature;
+        if (genSeed) options["seed"] = *genSeed;
+        req["options"] = options;
+    }
+    const std::string body = dumpJson(req);
 
     std::string reason;
     auto res = cli.Post("/api/generate", body, "application/json");

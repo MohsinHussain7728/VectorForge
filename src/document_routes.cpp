@@ -2,13 +2,14 @@
 
 #include "chunker.h"
 #include "json_utils.h"
+#include "rag.h"
 
 #include <algorithm>
 
-static const int kMaxDocK = 50;
 static const int kMaxBulkDelete = 1000;
 static const size_t kMaxSourceTypeLen = 32;
 static const size_t kMaxFileNameLen = 255;
+static const size_t kMaxFilterValues = 1000;
 
 // Metadata of a chunk as returned by the list/search endpoints.
 static Json chunkMeta(const DocItem &d)
@@ -36,9 +37,76 @@ static bool rejectDimMismatch(DocumentDB &docDB, size_t embDims, httplib::Respon
     return true;
 }
 
-// Validates {"question":"...","k":n} for /doc/search and /doc/ask;
-// on error sends 400 and returns false.
-static bool parseQuestion(const httplib::Request &req, std::string &question, int &k,
+// Reads the optional "filter": {"docIds":[...], "sourceTypes":[...]}.
+// On error sends 400 (malformed) or 404 (a docId that does not exist) and
+// returns false.
+static bool parseFilter(const Json &body, DocumentDB &docDB, SearchFilter &filter, httplib::Response &res)
+{
+    filter = SearchFilter();
+    auto it = body.find("filter");
+    if (it == body.end() || it->is_null())
+        return true;
+    const std::string shape = "\"filter\" must be an object with \"docIds\" (array of document ids) and/or "
+                              "\"sourceTypes\" (array of strings), each non-empty with at most " +
+                              std::to_string(kMaxFilterValues) + " values";
+    if (!it->is_object()) {
+        sendError(res, 400, err::InvalidArgument, shape);
+        return false;
+    }
+    for (const auto &[key, value] : it->items())
+        if (key != "docIds" && key != "sourceTypes") {
+            sendError(res, 400, err::InvalidArgument, "unknown filter field \"" + key + "\"; " + shape);
+            return false;
+        }
+    const Json &f = *it;
+    auto ids = getIntArray(f, "docIds", filter.docIds);
+    bool ok = ids != FieldStatus::Invalid &&
+              (ids == FieldStatus::Missing || (!filter.docIds.empty() && filter.docIds.size() <= kMaxFilterValues));
+    for (int id : filter.docIds)
+        ok = ok && id >= 1;
+    auto st = f.find("sourceTypes");
+    if (ok && st != f.end() && !st->is_null()) {
+        ok = st->is_array() && !st->empty() && st->size() <= kMaxFilterValues;
+        for (size_t i = 0; ok && i < st->size(); i++) {
+            const Json &v = (*st)[i];
+            ok = v.is_string() && !v.get<std::string>().empty() && v.get<std::string>().size() <= kMaxSourceTypeLen;
+            if (ok)
+                filter.sourceTypes.push_back(v.get<std::string>());
+        }
+    }
+    if (!ok) {
+        sendError(res, 400, err::InvalidArgument, shape);
+        return false;
+    }
+    std::sort(filter.docIds.begin(), filter.docIds.end());
+    filter.docIds.erase(std::unique(filter.docIds.begin(), filter.docIds.end()), filter.docIds.end());
+    for (int id : filter.docIds)
+        if (!docDB.hasDocument(id)) {
+            sendError(res, 404, err::NotFound, "filter: no document with docId " + std::to_string(id));
+            return false;
+        }
+    return true;
+}
+
+// The filter as reported in responses; null when there is none.
+static Json filterJson(const SearchFilter &f)
+{
+    if (f.empty())
+        return nullptr;
+    Json j = Json::object();
+    if (!f.docIds.empty())
+        j["docIds"] = f.docIds;
+    if (!f.sourceTypes.empty())
+        j["sourceTypes"] = f.sourceTypes;
+    return j;
+}
+
+// Validates {"question":"...", optional "k":n, "maxDistance":d,
+// "maxContextWords":w, "filter":{...}} for /doc/search and /doc/ask; unset
+// values come from `defaults`.
+// On error sends 400 (or 404, see parseFilter) and returns false.
+static bool parseQuestion(const httplib::Request &req, const RetrievalConfig &defaults, DocumentDB &docDB,
+                          std::string &question, RetrievalConfig &cfg, SearchFilter &filter,
                           httplib::Response &res)
 {
     Json body;
@@ -49,13 +117,23 @@ static bool parseQuestion(const httplib::Request &req, std::string &question, in
         sendError(res, 400, err::InvalidArgument, "need \"question\" (non-empty string)");
         return false;
     }
-    k = 3;
-    auto st = getInt(body, "k", k);
-    if (st == FieldStatus::Invalid || (st == FieldStatus::Ok && (k < 1 || k > kMaxDocK))) {
-        sendError(res, 400, err::InvalidArgument, "\"k\" must be an integer from 1 to " + std::to_string(kMaxDocK));
+    // A value of the wrong type is turned into an out-of-range one, so the
+    // check below reports every problem with the same message.
+    cfg = defaults;
+    if (getInt(body, "k", cfg.k) == FieldStatus::Invalid)
+        cfg.k = 0;
+    if (getInt(body, "maxContextWords", cfg.maxContextWords) == FieldStatus::Invalid)
+        cfg.maxContextWords = 0;
+    double maxDistance = cfg.maxDistance;
+    if (getNumber(body, "maxDistance", maxDistance) == FieldStatus::Invalid)
+        maxDistance = -1;
+    cfg.maxDistance = static_cast<float>(maxDistance);
+    std::string why;
+    if (!validateRetrievalConfig(cfg, &why)) {
+        sendError(res, 400, err::InvalidArgument, why);
         return false;
     }
-    return true;
+    return parseFilter(body, docDB, filter, res);
 }
 
 // Embeds `text`; on failure sends 503 and returns false.
@@ -74,13 +152,16 @@ void registerDocumentRoutes(
     httplib::Server &svr,
     DocumentDB &docDB,
     OllamaClient &ollama,
-    const ChunkConfig &chunkDefaults)
+    const ChunkConfig &chunkDefaults,
+    const RetrievalConfig &retrievalDefaults)
 {
-    // Copied: the handlers outlive this call (chunkDefaults may be a temporary).
+    // Copied: the handlers outlive this call (the arguments may be temporaries).
     const ChunkConfig defaults = chunkDefaults;
+    const RetrievalConfig retrieval = retrievalDefaults;
 
     // POST /doc/insert  {"title":"...","text":"...",
-    //                    optional: "sourceType","originalFile","chunkWords","overlapWords"}
+    //                    optional: "sourceType","originalFile","chunkWords","overlapWords",
+    //                              "chunkStrategy" ("words", "sentences" or "paragraphs")}
     // Chunks the text, embeds each chunk via Ollama, stores in DocumentDB
     svr.Post("/doc/insert", [&, defaults](const httplib::Request &req, httplib::Response &res)
              {
@@ -120,12 +201,19 @@ void registerDocumentRoutes(
             sendError(res, 400, err::InvalidArgument, "\"chunkWords\" and \"overlapWords\" must be integers");
             return;
         }
+        std::string strategy;
+        auto ss = getString(body, "chunkStrategy", strategy);
+        if (ss == FieldStatus::Invalid || (ss == FieldStatus::Ok && !parseChunkStrategy(strategy, cfg.strategy))) {
+            sendError(res, 400, err::InvalidArgument,
+                      "\"chunkStrategy\" must be \"words\", \"sentences\" or \"paragraphs\"");
+            return;
+        }
         if (!validateChunkConfig(cfg, &why)) {
             sendError(res, 400, err::InvalidArgument, why);
             return;
         }
 
-        auto chunks = chunkText(text, cfg.words, cfg.overlap);
+        auto chunks = chunkText(text, cfg);
         if (chunks.empty()) {   // whitespace-only text: nothing to embed
             sendError(res, 400, err::InvalidArgument, "\"text\" contains no words");
             return;
@@ -173,7 +261,8 @@ void registerDocumentRoutes(
                        {"chunks", chunks.size()},
                        {"dims", docDB.getDims()},
                        {"chunkWords", cfg.words},
-                       {"overlapWords", cfg.overlap}}); });
+                       {"overlapWords", cfg.overlap},
+                       {"chunkStrategy", chunkStrategyName(cfg.strategy)}}); });
 
     // POST /doc/bulk-delete {"ids":[chunk ids], "docIds":[document ids]}
     // Removes the chunks plus every chunk of the documents, all or nothing:
@@ -290,14 +379,16 @@ void registerDocumentRoutes(
         res.set_header("X-Total-Count", std::to_string(all.size()));
         sendJson(res, docs); });
 
-    // POST /doc/search {"question":"...","k":3}
+    // POST /doc/search {"question":"...", optional "k":3, "maxDistance":0.5,
+    //                   "filter":{"docIds":[1,4], "sourceTypes":["pdf"]}}
     // Fast retrieval for the UI visualizer
-    svr.Post("/doc/search", [&](const httplib::Request &req, httplib::Response &res)
+    svr.Post("/doc/search", [&, retrieval](const httplib::Request &req, httplib::Response &res)
              {
         cors(res);
         std::string question;
-        int k;
-        if (!parseQuestion(req, question, k, res))
+        RetrievalConfig cfg;
+        SearchFilter filter;
+        if (!parseQuestion(req, retrieval, docDB, question, cfg, filter, res))
             return;
 
         std::vector<float> qEmb;
@@ -306,23 +397,30 @@ void registerDocumentRoutes(
         if (rejectDimMismatch(docDB, qEmb.size(), res))
             return;
 
+        // Same retrieval as /doc/ask, duplicates removed; no word budget
+        // because no chunk text is returned.
         Json contexts = Json::array();
-        for (auto &[dist, doc] : docDB.search(qEmb, k))
+        for (auto &[dist, doc] : retrieveContext(docDB, qEmb, cfg, false, filter).hits)
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
                                 {"distance", roundTo(dist, 4)},
                                 {"docId", doc.docId},
                                 {"docTitle", doc.docTitle}});
-        sendJson(res, {{"contexts", contexts}}); });
+        sendJson(res, {{"contexts", contexts},
+                       {"k", cfg.k},
+                       {"maxDistance", roundTo(cfg.maxDistance, 4)},
+                       {"filter", filterJson(filter)}}); });
 
-    // POST /doc/ask  {"question":"...","k":3}
+    // POST /doc/ask  {"question":"...", optional "k":3, "maxDistance":0.5, "maxContextWords":1500,
+    //                 "filter":{"docIds":[1,4], "sourceTypes":["pdf"]}}
     // Full RAG pipeline: embed → retrieve → generate
-    svr.Post("/doc/ask", [&](const httplib::Request &req, httplib::Response &res)
+    svr.Post("/doc/ask", [&, retrieval](const httplib::Request &req, httplib::Response &res)
              {
         cors(res);
         std::string question;
-        int k;
-        if (!parseQuestion(req, question, k, res))
+        RetrievalConfig cfg;
+        SearchFilter filter;
+        if (!parseQuestion(req, retrieval, docDB, question, cfg, filter, res))
             return;
 
         // Step 1: embed the question
@@ -330,25 +428,15 @@ void registerDocumentRoutes(
         if (!embedOrFail(ollama, question, qEmb, res))
             return;
 
-        // Step 2: retrieve top-k relevant chunks
+        // Step 2: retrieve the top-k chunks within maxDistance, without
+        // near duplicates and within the context word budget
         if (rejectDimMismatch(docDB, qEmb.size(), res))
             return;
-        auto hits = docDB.search(qEmb, k);
+        ContextSelection sel = retrieveContext(docDB, qEmb, cfg, true, filter);
+        const auto &hits = sel.hits;
 
-        // Step 3: build prompt
-        std::string ctx;
-        for (int i = 0; i < (int)hits.size(); i++)
-            ctx += "[" + std::to_string(i + 1) + "] " + hits[i].second.title + ":\n" +
-                   hits[i].second.text + "\n\n";
-        std::string prompt =
-            "You are a helpful assistant. Answer the user's question directly. "
-            "Use the provided context if it contains relevant information. "
-            "If it doesn't, just use your own general knowledge. "
-            "IMPORTANT: Do NOT mention the 'context', 'provided text', or say things like 'the context doesn't mention'. "
-            "Just answer the question naturally.\n\n"
-            "Context:\n" + ctx +
-            "Question: " + question + "\n\n"
-            "Answer:";
+        // Step 3: build prompt (chunks become numbered sources [1], [2], ...)
+        std::string prompt = buildRagPrompt(question, hits);
 
         // Step 4: generate answer
         std::string why;
@@ -358,17 +446,34 @@ void registerDocumentRoutes(
             return;
         }
 
-        // Step 5: return everything
+        // Step 5: return everything. contexts[i] is source [i+1] in the
+        // answer; "citations" lists the source numbers the answer cites.
         Json contexts = Json::array();
-        for (auto &[dist, doc] : hits)
+        for (size_t i = 0; i < hits.size(); i++) {
+            const auto &[dist, doc] = hits[i];
             contexts.push_back({{"id", doc.id},
                                 {"title", doc.title},
                                 {"text", doc.text},
                                 {"distance", roundTo(dist, 4)},
                                 {"docId", doc.docId},
-                                {"docTitle", doc.docTitle}});
+                                {"docTitle", doc.docTitle},
+                                {"source", i + 1}});
+        }
+        Json citations = Json::array();
+        for (int n : parseCitations(answer))
+            if (n >= 1 && n <= (int)hits.size())
+                citations.push_back(n);
         sendJson(res, {{"answer", answer},
                        {"model", ollama.genModel},
                        {"contexts", contexts},
-                       {"docCount", docDB.size()}}); });
+                       {"citations", citations},
+                       {"docCount", docDB.size()},
+                       {"k", cfg.k},
+                       {"maxDistance", roundTo(cfg.maxDistance, 4)},
+                       {"maxContextWords", cfg.maxContextWords},
+                       {"filter", filterJson(filter)},
+                       {"context", {{"words", sel.words},
+                                    {"duplicatesDropped", sel.duplicatesDropped},
+                                    {"droppedForBudget", sel.droppedForBudget},
+                                    {"truncated", sel.truncated}}}}); });
 }

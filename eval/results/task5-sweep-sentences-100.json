@@ -1,0 +1,89 @@
+{
+  "dataset": "vectorforge-rag-v3",
+  "timestamp": "2026-12-28T19:48:22.153Z",
+  "config": {
+    "chunkWords": 100,
+    "overlapWords": 15,
+    "chunkStrategy": "sentences",
+    "embedModel": "nomic-embed-text",
+    "documents": 14,
+    "chunks": 56,
+    "index": "hnsw",
+    "scope": "none",
+    "evidenceSplit": 0
+  },
+  "sweep": [
+    {
+      "k": 3,
+      "maxDist": 0.4,
+      "evidenceRecallAtK": 0.9688,
+      "hitAtK": 0.9688,
+      "mrrAtK": 0.8828,
+      "contextPrecision": 0.9328,
+      "privateRecallAtK": 1.0,
+      "answerableNothingRetrieved": 2,
+      "unanswerableNoiseRate": 0.0,
+      "avgChunksRetrieved": 2.0405
+    },
+    {
+      "k": 3,
+      "maxDist": 0.45,
+      "evidenceRecallAtK": 1.0,
+      "hitAtK": 1.0,
+      "mrrAtK": 0.9141,
+      "contextPrecision": 0.888,
+      "privateRecallAtK": 1.0,
+      "answerableNothingRetrieved": 0,
+      "unanswerableNoiseRate": 0.0,
+      "avgChunksRetrieved": 2.4189
+    },
+    {
+      "k": 3,
+      "maxDist": 0.5,
+      "evidenceRecallAtK": 1.0,
+      "hitAtK": 1.0,
+      "mrrAtK": 0.9141,
+      "contextPrecision": 0.8307,
+      "privateRecallAtK": 1.0,
+      "answerableNothingRetrieved": 0,
+      "unanswerableNoiseRate": 0.0,
+      "avgChunksRetrieved": 2.7297
+    },
+    {
+      "k": 3,
+      "maxDist": 0.55,
+      "evidenceRecallAtK": 1.0,
+      "hitAtK": 1.0,
+      "mrrAtK": 0.9141,
+      "contextPrecision": 0.8073,
+      "privateRecallAtK": 1.0,
+      "answerableNothingRetrieved": 0,
+      "unanswerableNoiseRate": 1.0,
+      "avgChunksRetrieved": 2.9459
+    },
+    {
+      "k": 3,
+      "maxDist": 0.6,
+      "evidenceRecallAtK": 1.0,
+      "hitAtK": 1.0,
+      "mrrAtK": 0.9141,
+      "contextPrecision": 0.8021,
+      "privateRecallAtK": 1.0,
+      "answerableNothingRetrieved": 0,
+      "unanswerableNoiseRate": 1.0,
+      "avgChunksRetrieved": 3.0
+    },
+    {
+      "k": 3,
+      "maxDist": 0.7,
+      "evidenceRecallAtK": 1.0,
+      "hitAtK": 1.0,
+      "mrrAtK": 0.9141,
+      "contextPrecision": 0.8021,
+      "privateRecallAtK": 1.0,
+      "answerableNothingRetrieved": 0,
+      "unanswerableNoiseRate": 1.0,
+      "avgChunksRetrieved": 3.0
+    }
+  ]
+}

@@ -22,6 +22,16 @@ struct VectorItem;
 // createdAt). Same layout in memory and in SQLite.
 using DocItem = StoredDocument;
 
+// Restricts a search to chunks of matching documents. Each non-empty list
+// must match (a chunk's docId in docIds AND its sourceType in sourceTypes);
+// an empty list does not restrict.
+struct SearchFilter {
+    std::vector<int> docIds;
+    std::vector<std::string> sourceTypes;
+    bool empty() const { return docIds.empty() && sourceTypes.empty(); }
+    bool matches(const DocItem& d) const;
+};
+
 
 // =====================================================================
 // DOCUMENT DATABASE
@@ -68,12 +78,18 @@ public:
     bool insertBatch(const std::vector<NewChunk>& chunks, std::vector<int>& ids,
                      const DocMeta& meta = DocMeta());
 
-    // Semantic search — returns top-k most similar chunks
+    // Semantic search: the k most similar chunks within max_dist, nearest
+    // first. With a filter, only matching chunks are considered, ranked by an
+    // exact scan (the index cannot skip non-matching chunks).
     std::vector<std::pair<float, DocItem>> search(
         const std::vector<float>& q,
         int k,
-        float max_dist = 0.7f
+        float max_dist = 0.7f,
+        const SearchFilter& filter = SearchFilter()
     );
+
+    // true if at least one chunk of document `docId` is stored.
+    bool hasDocument(int docId);
 
     // false if the id does not exist or SQLite failed; use contains() to tell them apart.
     bool remove(int id);

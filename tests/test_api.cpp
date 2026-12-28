@@ -36,6 +36,8 @@ struct MockOllama {
     std::atomic<bool> generateFails{false};
     std::mutex mu;
     std::string lastBody;
+    std::string lastGenerateBody;
+    std::string generateReply = "mock answer";   // what /api/generate answers
     std::string tagsBody = "{\"models\":[]}";   // what /api/tags answers
     httplib::Server svr;
     std::thread th;
@@ -70,13 +72,15 @@ struct MockOllama {
             }
             res.set_content(embedJson(Json::parse(req.body)["prompt"].get<std::string>()), "application/json");
         });
-        svr.Post("/api/generate", [this](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/generate", [this](const httplib::Request& req, httplib::Response& res) {
+            { std::lock_guard<std::mutex> lk(mu); lastGenerateBody = req.body; }
             if (generateFails) {
                 res.status = 500;
                 res.set_content("{\"error\":\"llama runner crashed\"}", "application/json");
                 return;
             }
-            res.set_content("{\"response\":\"mock answer\"}", "application/json");
+            std::lock_guard<std::mutex> lk(mu);
+            res.set_content(dumpJson(Json{{"response", generateReply}}), "application/json");
         });
         port = svr.bind_to_any_port("127.0.0.1");
         th = std::thread([this] { svr.listen_after_bind(); });
@@ -98,14 +102,14 @@ struct App {
     int port = 0;
 
     // ollamaPort = 0 -> use the mock; otherwise point at that port (e.g. a dead one).
-    explicit App(int ollamaPort = 0) {
+    explicit App(int ollamaPort = 0, RetrievalConfig retrieval = RetrievalConfig()) {
         CHECK(storage.open(dbPath));
         CHECK(storage.initializeSchema());
         db = std::make_unique<VectorDB>(DIMS, &storage);
         docDB = std::make_unique<DocumentDB>(&storage);
         ollama = std::make_unique<OllamaClient>("127.0.0.1", ollamaPort ? ollamaPort : mock.port);
         registerDemoRoutes(svr, *db, DIMS);
-        registerDocumentRoutes(svr, *docDB, *ollama);
+        registerDocumentRoutes(svr, *docDB, *ollama, ChunkConfig(), retrieval);
         registerServerRoutes(svr, *db, *docDB, *ollama, DIMS, &storage);
         port = svr.bind_to_any_port("127.0.0.1");
         th = std::thread([this] { svr.listen_after_bind(); });
@@ -324,8 +328,9 @@ TEST(api_doc_long_text_is_chunked) {
     std::string text;
     for (int i = 0; i < 600; i++) text += "word ";
     auto r = app.post("/doc/insert", "{\"title\":\"Long\",\"text\":\"" + text + "\"}");
-    CHECK(has(r, "\"chunks\":3"));
-    CHECK(has(app.get("/doc/list"), "Long [3/3]"));
+    // Default 100/15 sentences; one 600-word "sentence" is cut into windows starting 0, 85, ... 510.
+    CHECK(has(r, "\"chunks\":7"));
+    CHECK(has(app.get("/doc/list"), "Long [7/7]"));
 }
 
 TEST(api_doc_invalid_input_returns_400_without_calling_ollama) {
@@ -387,7 +392,8 @@ TEST(api_doc_ollama_failure_mid_document_stores_nothing) {
     app.mock.mode = MockOllama::FailFromSecondCall;
     std::string text;
     for (int i = 0; i < 600; i++) text += "word ";
-    auto r = app.post("/doc/insert", "{\"title\":\"Long\",\"text\":\"" + text + "\"}");
+    auto r = app.post("/doc/insert", "{\"title\":\"Long\",\"text\":\"" + text +
+                                     "\",\"chunkWords\":250,\"overlapWords\":30}");   // 3 chunks
     CHECK(r && r->status == 503);
     CHECK(has(r, "chunk 2/3"));
     CHECK_EQ(app.docDB->size(), 0u);
@@ -611,7 +617,7 @@ TEST(api_doc_insert_storage_failure_stores_no_chunks) {
 
     std::string text;
     for (int i = 0; i < 600; i++) text += "word ";   // 3 chunks
-    std::string body = "{\"title\":\"Long\",\"text\":\"" + text + "\"}";
+    std::string body = "{\"title\":\"Long\",\"text\":\"" + text + "\",\"chunkWords\":250,\"overlapWords\":30}";
 
     auto r = app.post("/doc/insert", body);
     checkError(r, 500, "storage_error", "doc insert with failing chunk");
@@ -647,6 +653,35 @@ static void rawSql(const std::string& path, const char* sql) {
     if (rc != SQLITE_OK) throw vt::Failure{std::string("rawSql failed: ") + sql};
 }
 
+TEST(api_doc_insert_chunk_strategy) {
+    App app;
+    std::string text;   // 6 sentences of 5 words
+    for (int i = 0; i < 6; i++) text += (i ? " Item " : "Item ") + std::to_string(i) + " has five words.";
+    auto r = app.post("/doc/insert", dumpJson(Json{{"title", "S"}, {"text", text}, {"chunkWords", 12},
+                                                   {"overlapWords", 0}, {"chunkStrategy", "sentences"}}));
+    CHECK_EQ(r->status, 200);
+    Json j = body(r);
+    CHECK_EQ(j["chunks"].get<int>(), 3);          // two whole sentences per chunk
+    CHECK_EQ(j["chunkStrategy"].get<std::string>(), std::string("sentences"));
+    Json list = body(app.get("/doc/list"));
+    for (int i = 0; i < 3; i++) {
+        CHECK_EQ(list[i]["words"].get<int>(), 10);   // two whole sentences each
+        CHECK(list[i]["preview"].get<std::string>().rfind("Item " + std::to_string(2 * i) + " ", 0) == 0);
+    }
+
+    auto w = body(app.post("/doc/insert", dumpJson(Json{{"title", "W"}, {"text", text}, {"chunkWords", 12},
+                                                        {"overlapWords", 0}, {"chunkStrategy", "words"}})));
+    CHECK_EQ(w["chunks"].get<int>(), 3);          // 12-word windows cut sentences
+    CHECK_EQ(w["chunkStrategy"].get<std::string>(), std::string("words"));
+
+    CHECK_EQ(body(app.post("/doc/insert", "{\"title\":\"D\",\"text\":\"short\"}"))["chunkStrategy"].get<std::string>(),
+             std::string(chunkStrategyName(ChunkConfig().strategy)));   // server default
+    for (const char* bad : {"\"chapters\"", "\"Sentences\"", "\"\"", "3", "[\"words\"]"}) {
+        std::string b = std::string("{\"title\":\"T\",\"text\":\"x y\",\"chunkStrategy\":") + bad + "}";
+        checkError(app.post("/doc/insert", b), 400, "invalid_argument", b);
+    }
+}
+
 TEST(api_doc_insert_custom_chunking) {
     App app;
     auto r = app.post("/doc/insert", "{\"title\":\"T\",\"text\":\"" + repeatWords(60) +
@@ -660,8 +695,10 @@ TEST(api_doc_insert_custom_chunking) {
     CHECK_EQ(dumpJson(j["ids"]), std::string("[1,2,3,4]"));
 
     auto d = body(app.post("/doc/insert", "{\"title\":\"U\",\"text\":\"" + repeatWords(600) + "\"}"));
-    CHECK_EQ(d["chunks"].get<int>(), 3);           // server defaults 250/30
-    CHECK_EQ(d["chunkWords"].get<int>(), 250);
+    CHECK_EQ(d["chunks"].get<int>(), 7);           // server defaults 100/15
+    CHECK_EQ(d["chunkWords"].get<int>(), 100);
+    CHECK_EQ(d["overlapWords"].get<int>(), 15);
+    CHECK_EQ(d["chunkStrategy"].get<std::string>(), std::string("sentences"));
 
     const std::string base = "{\"title\":\"T\",\"text\":\"some words here\"";
     checkError(app.post("/doc/insert", base + ",\"chunkWords\":5}"), 400, "invalid_argument", "chunk too small");
@@ -673,7 +710,7 @@ TEST(api_doc_insert_custom_chunking) {
     checkError(app.post("/doc/insert", base + ",\"sourceType\":7}"), 400, "invalid_argument", "numeric sourceType");
     checkError(app.post("/doc/insert", base + ",\"originalFile\":\"" + std::string(256, 'f') + "\"}"),
                400, "invalid_argument", "long originalFile");
-    CHECK_EQ(app.docDB->size(), 7u);   // the rejected requests stored nothing
+    CHECK_EQ(app.docDB->size(), 11u);   // 4 + 7 chunks: the rejected requests stored nothing
 }
 
 TEST(api_doc_metadata_in_list_documents_and_search) {
@@ -872,4 +909,226 @@ TEST(api_health_ollama_offline) {
     CHECK(!j["reachable"].get<bool>());
     CHECK(j["error"].get<std::string>().find("cannot reach Ollama") != std::string::npos);
     CHECK_EQ(app.get("/health")->status, 200);
+}
+
+// ── Sprint 5: generation options ────────────────────────────────────
+
+TEST(ollama_generate_options_only_when_set) {
+    MockOllama mock;
+    OllamaClient c("127.0.0.1", mock.port);
+    CHECK_EQ(c.generate("hi"), std::string("mock answer"));
+    Json plain;
+    { std::lock_guard<std::mutex> lk(mock.mu); plain = Json::parse(mock.lastGenerateBody); }
+    CHECK(!plain.contains("options"));   // the server's request is unchanged
+
+    c.genTemperature = 0.0;
+    c.genSeed = 42;
+    c.generate("hi");
+    Json withOpts;
+    { std::lock_guard<std::mutex> lk(mock.mu); withOpts = Json::parse(mock.lastGenerateBody); }
+    CHECK_EQ(withOpts["options"]["temperature"].get<double>(), 0.0);
+    CHECK(withOpts["options"]["seed"].is_number_integer());
+    CHECK_EQ(withOpts["options"]["seed"].get<int>(), 42);
+}
+
+// ── Sprint 5: retrieval settings ────────────────────────────────────
+// Mock embeddings are letter frequencies plus a constant: "aaaa" vs "zzzz"
+// is cosine distance 1 - 1/17 = 0.94, so 0.5 or 0.7 separates them and 1.0 does not.
+
+static std::vector<int> contextIds(const httplib::Result& r) {
+    // Keep the parsed body alive: iterating Json::parse(...)["contexts"]
+    // directly would read a destroyed temporary.
+    Json parsed = Json::parse(r->body);
+    std::vector<int> ids;
+    for (const auto& c : parsed["contexts"]) ids.push_back(c["id"].get<int>());
+    return ids;
+}
+
+TEST(api_doc_search_max_distance_per_request) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    app.post("/doc/insert", "{\"title\":\"Z\",\"text\":\"zzzz\"}");
+
+    auto def = app.post("/doc/search", "{\"question\":\"aaaa\"}");
+    CHECK_EQ(dumpJson(Json(contextIds(def))), std::string("[1]"));   // default 0.5 drops Z
+    Json d = Json::parse(def->body);
+    CHECK_EQ(d["k"].get<int>(), 3);
+    CHECK_EQ(d["maxDistance"].get<double>(), 0.5);
+
+    auto wide = app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":1}");
+    CHECK_EQ(dumpJson(Json(contextIds(wide))), std::string("[1,2]"));
+    CHECK_EQ(Json::parse(wide->body)["maxDistance"].get<double>(), 1.0);
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":2}")))), std::string("[1,2]"));
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":1,\"k\":1}")))), std::string("[1]"));
+    CHECK(contextIds(app.post("/doc/search", "{\"question\":\"bbbb\",\"maxDistance\":0.01}")).empty());
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":0.7}")))), std::string("[1]"));
+
+    auto ask = app.post("/doc/ask", "{\"question\":\"aaaa\",\"maxDistance\":1,\"k\":2}");
+    CHECK_EQ(ask->status, 200);
+    Json a = Json::parse(ask->body);
+    CHECK_EQ(a["contexts"].size(), 2u);
+    CHECK_EQ(a["k"].get<int>(), 2);
+    CHECK_EQ(a["maxDistance"].get<double>(), 1.0);
+}
+
+TEST(api_doc_search_server_default_retrieval) {
+    App app(0, RetrievalConfig{1, 1.0f});
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    app.post("/doc/insert", "{\"title\":\"Z\",\"text\":\"zzzz\"}");
+    auto r = app.post("/doc/search", "{\"question\":\"zzzz\"}");
+    CHECK_EQ(dumpJson(Json(contextIds(r))), std::string("[2]"));   // server default k=1
+    CHECK_EQ(Json::parse(r->body)["k"].get<int>(), 1);
+    CHECK_EQ(dumpJson(Json(contextIds(app.post("/doc/search", "{\"question\":\"zzzz\",\"k\":5}")))), std::string("[2,1]"));
+}
+
+TEST(api_doc_search_rejects_bad_retrieval_settings) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    for (const char* extra : {"\"k\":0", "\"k\":51", "\"k\":\"3\"", "\"k\":2.5",
+                              "\"maxDistance\":0", "\"maxDistance\":-0.5", "\"maxDistance\":2.01",
+                              "\"maxDistance\":\"0.5\"", "\"maxDistance\":true", "\"maxDistance\":1e300",
+                              "\"maxDistance\":[0.5]"}) {
+        std::string body = std::string("{\"question\":\"aaaa\",") + extra + "}";
+        checkError(app.post("/doc/search", body), 400, "invalid_argument", body);
+        checkError(app.post("/doc/ask", body), 400, "invalid_argument", body);
+    }
+    CHECK(has(app.post("/doc/search", "{\"question\":\"a\",\"maxDistance\":3}"), "at most 2"));
+    CHECK(has(app.post("/doc/search", "{\"question\":\"a\",\"k\":99}"), "from 1 to 50"));
+    CHECK_EQ(app.post("/doc/search", "{\"question\":\"aaaa\",\"maxDistance\":null}")->status, 200);   // null = default
+    for (const char* extra : {"\"maxContextWords\":99", "\"maxContextWords\":20001", "\"maxContextWords\":\"500\"",
+                              "\"maxContextWords\":500.5"}) {
+        std::string body = std::string("{\"question\":\"aaaa\",") + extra + "}";
+        checkError(app.post("/doc/ask", body), 400, "invalid_argument", body);
+    }
+    CHECK(has(app.post("/doc/ask", "{\"question\":\"a\",\"maxContextWords\":5}"), "maxContextWords"));
+}
+
+static std::vector<int> contextDocIds(const httplib::Result& r) {
+    Json parsed = Json::parse(r->body);
+    std::vector<int> ids;
+    for (const auto& c : parsed["contexts"]) ids.push_back(c["docId"].get<int>());
+    return ids;
+}
+
+TEST(api_doc_search_and_ask_metadata_filter) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\",\"sourceType\":\"text\"}");        // docId 1
+    app.post("/doc/insert", "{\"title\":\"AB\",\"text\":\"aaaa bbbb\",\"sourceType\":\"md\"}");   // docId 2
+    app.post("/doc/insert", "{\"title\":\"Z\",\"text\":\"zzzz\",\"sourceType\":\"pdf\"}");         // docId 3
+
+    auto all = app.post("/doc/search", "{\"question\":\"aaaa\"}");
+    CHECK_EQ(dumpJson(Json(contextDocIds(all))), std::string("[1,2]"));
+    CHECK(Json::parse(all->body)["filter"].is_null());
+
+    auto byId = app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[2,2]}}");
+    CHECK_EQ(byId->status, 200);
+    CHECK_EQ(dumpJson(Json(contextDocIds(byId))), std::string("[2]"));
+    CHECK_EQ(dumpJson(Json::parse(byId->body)["filter"]), std::string("{\"docIds\":[2]}"));
+
+    auto byType = app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"sourceTypes\":[\"md\",\"pdf\"]}}");
+    CHECK_EQ(dumpJson(Json(contextDocIds(byType))), std::string("[2]"));   // Z is too far
+    CHECK_EQ(dumpJson(Json(contextDocIds(app.post("/doc/search",
+                 "{\"question\":\"aaaa\",\"maxDistance\":1,\"filter\":{\"sourceTypes\":[\"md\",\"pdf\"]}}")))),
+             std::string("[2,3]"));
+    CHECK(contextDocIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[3]}}")).empty());
+    CHECK(contextDocIds(app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":{\"sourceTypes\":[\"docx\"]}}")).empty());
+    CHECK(contextDocIds(app.post("/doc/search",
+              "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[1],\"sourceTypes\":[\"md\"]}}")).empty());
+    CHECK_EQ(app.post("/doc/search", "{\"question\":\"aaaa\",\"filter\":null}")->status, 200);
+
+    auto ask = app.post("/doc/ask", "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[2]}}");
+    CHECK_EQ(ask->status, 200);
+    Json a = Json::parse(ask->body);
+    CHECK_EQ(dumpJson(Json(contextDocIds(ask))), std::string("[2]"));
+    CHECK_EQ(dumpJson(a["filter"]), std::string("{\"docIds\":[2]}"));
+    std::string prompt;
+    { std::lock_guard<std::mutex> lk(app.mock.mu); prompt = Json::parse(app.mock.lastGenerateBody)["prompt"]; }
+    CHECK(prompt.find("[1] AB") != std::string::npos);
+    CHECK(prompt.find("\n[2] ") == std::string::npos);   // no second source
+}
+
+TEST(api_doc_filter_rejects_bad_input) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa\"}");
+    for (const char* filter : {"\"md\"", "[1]", "{\"docId\":[1]}", "{\"docIds\":[]}", "{\"docIds\":1}",
+                               "{\"docIds\":[\"1\"]}", "{\"docIds\":[0]}", "{\"docIds\":[-2]}", "{\"docIds\":[1.5]}",
+                               "{\"sourceTypes\":[]}", "{\"sourceTypes\":\"md\"}", "{\"sourceTypes\":[\"\"]}",
+                               "{\"sourceTypes\":[1]}", "{\"sourceTypes\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}"}) {
+        std::string body = std::string("{\"question\":\"aaaa\",\"filter\":") + filter + "}";
+        checkError(app.post("/doc/search", body), 400, "invalid_argument", body);
+        checkError(app.post("/doc/ask", body), 400, "invalid_argument", body);
+    }
+    CHECK(has(app.post("/doc/search", "{\"question\":\"a\",\"filter\":{\"docId\":[1]}}"), "unknown filter field"));
+    for (const char* path : {"/doc/search", "/doc/ask"}) {
+        auto r = app.post(path, "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[1,99]}}");
+        checkError(r, 404, "not_found", path);
+        CHECK(has(r, "docId 99"));
+    }
+    std::string many = "{\"question\":\"aaaa\",\"filter\":{\"docIds\":[";
+    for (int i = 0; i < 1001; i++) many += (i ? ",1" : "1");
+    checkError(app.post("/doc/search", many + "]}}"), 400, "invalid_argument", "1001 docIds");
+}
+
+TEST(api_doc_ask_sources_citations_and_duplicates) {
+    App app;
+    app.post("/doc/insert", "{\"title\":\"A\",\"text\":\"aaaa bbbb cccc dddd\"}");
+    app.post("/doc/insert", "{\"title\":\"A copy\",\"text\":\"aaaa bbbb cccc dddd\"}");
+    app.post("/doc/insert", "{\"title\":\"B\",\"text\":\"aaaa bbbb eeee\"}");
+    { std::lock_guard<std::mutex> lk(app.mock.mu); app.mock.generateReply = "Fact [2], also [1][2]; see [7] and [0]."; }
+
+    auto r = app.post("/doc/ask", "{\"question\":\"aaaa bbbb cccc dddd\",\"k\":2,\"maxDistance\":1}");
+    CHECK_EQ(r->status, 200);
+    Json a = Json::parse(r->body);
+    // The original and the copy tie at distance 0: one is kept, the other
+    // skipped, and B fills the second place.
+    auto ids = contextIds(r);
+    CHECK_EQ(ids.size(), size_t(2));
+    CHECK(ids[0] == 1 || ids[0] == 2);
+    CHECK_EQ(ids[1], 3);
+    CHECK_EQ(a["contexts"][0]["source"].get<int>(), 1);
+    CHECK_EQ(a["contexts"][1]["source"].get<int>(), 2);
+    CHECK_EQ(dumpJson(a["citations"]), std::string("[2,1]"));       // [7] and [0] are not sources
+    CHECK_EQ(a["context"]["duplicatesDropped"].get<int>(), 1);
+    CHECK_EQ(a["context"]["words"].get<int>(), 7);
+    CHECK_EQ(a["context"]["truncated"].get<bool>(), false);
+    CHECK_EQ(a["maxContextWords"].get<int>(), 1500);
+
+    // The prompt numbers the same sources the response lists.
+    std::string prompt;
+    { std::lock_guard<std::mutex> lk(app.mock.mu); prompt = Json::parse(app.mock.lastGenerateBody)["prompt"]; }
+    CHECK(prompt.find("[1] A") != std::string::npos);
+    CHECK(prompt.find("[2] B:") != std::string::npos);
+    CHECK(prompt.find("[3]") == std::string::npos);
+
+    // /doc/search drops the duplicate too.
+    auto searched = contextIds(app.post("/doc/search", "{\"question\":\"aaaa bbbb cccc dddd\",\"k\":2,\"maxDistance\":1}"));
+    CHECK_EQ(searched.size(), size_t(2));
+    CHECK_EQ(searched[1], 3);
+
+    // Nothing retrieved: no sources, no citations.
+    auto none = app.post("/doc/ask", "{\"question\":\"zzzz\"}");
+    Json n = Json::parse(none->body);
+    CHECK(n["contexts"].empty());
+    CHECK(n["citations"].empty());
+}
+
+TEST(api_doc_ask_context_word_budget) {
+    App app;
+    std::string longText;
+    for (int i = 0; i < 150; i++) longText += (i ? " " : "") + std::string("aaaa");
+    app.post("/doc/insert", dumpJson(Json{{"title", "Long"}, {"text", longText}, {"chunkWords", 250}}));   // one 150-word chunk
+    app.post("/doc/insert", "{\"title\":\"Short\",\"text\":\"aaaa bbbb\"}");   // distance 0.28: ranked second
+
+    auto r = app.post("/doc/ask", "{\"question\":\"aaaa\",\"maxContextWords\":100}");
+    CHECK_EQ(r->status, 200);
+    Json a = Json::parse(r->body);
+    CHECK_EQ(a["maxContextWords"].get<int>(), 100);
+    CHECK_EQ(a["contexts"].size(), 1u);                     // only the best chunk, cut to fit
+    CHECK_EQ(a["context"]["words"].get<int>(), 100);
+    CHECK_EQ(a["context"]["truncated"].get<bool>(), true);
+    CHECK_EQ(a["context"]["droppedForBudget"].get<int>(), 1);
+
+    auto all = Json::parse(app.post("/doc/ask", "{\"question\":\"aaaa\"}")->body);
+    CHECK_EQ(all["contexts"].size(), 2u);
+    CHECK_EQ(all["context"]["words"].get<int>(), 152);
 }
